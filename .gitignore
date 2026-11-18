@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+
+# Environment variables (keeps DB & JWT secrets safe)
+.env
+backend/.env
+frontend/.env
+
+# Build outputs & uploaded receipts
+frontend/dist/
+backend/uploads/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/

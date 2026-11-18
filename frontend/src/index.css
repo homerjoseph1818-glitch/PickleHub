@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100dvh;
+}
+
+body {
+  overflow-x: hidden;
+}
+
+.auth-bg {
+  background-image:
+    linear-gradient(rgba(8, 20, 55, 0.45), rgba(8, 20, 55, 0.45)),
+    url('/bgpicklehub.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
