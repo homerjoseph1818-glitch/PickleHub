@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import {
   LayoutDashboard, LayoutGrid, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen,
-  Users, ShieldCheck, CalendarDays, Tag, QrCode, ClipboardList, History, User, FileText,
+  Users, ShieldCheck, CalendarDays, Tag, QrCode, ClipboardList, History, User, FileText, MapPin,
 } from 'lucide-react'
 import Avatar from './Avatar'
 import { useAuth } from '../context/AuthContext'
@@ -20,6 +20,7 @@ const links = [
   { to: '/admin/logs', label: 'Activity Logs', icon: History },
   { to: '/admin/admins', label: 'Admin Management', icon: ShieldCheck, defaultAdminOnly: true },
   { to: '/admin/payment', label: 'Payment Settings', icon: QrCode, defaultAdminOnly: true },
+  { to: '/admin/location', label: 'Venue Location', icon: MapPin, defaultAdminOnly: true },
   { to: '/admin/profile', label: 'My Profile', icon: User },
 ]
 

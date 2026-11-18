@@ -20,6 +20,7 @@ import Booking from './pages/Booking'
 import MyBookings from './pages/MyBookings'
 import Profile from './pages/Profile'
 import Reports from './pages/admin/Reports'
+import VenueLocation from './pages/admin/VenueLocation'
 
 function RootRedirect() {
   const { user } = useAuth()
@@ -69,7 +70,19 @@ function App() {
             </ProtectedRoute>
           }
         />
+
+        <Route
+        path="location"
+        element={
+          <ProtectedRoute defaultAdminOnly>
+            <VenueLocation />
+          </ProtectedRoute>
+        }
+      />
+      
       </Route>
+
+      
 
       {/* customer */}
       <Route

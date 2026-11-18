@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Search, SlidersHorizontal, ArrowUpRight } from 'lucide-react'
 import api from '../services/api'
 
 const STATUS = {
-  available: { label: 'Available', cls: 'bg-green-500 text-green-950' },
-  unavailable: { label: 'Unavailable', cls: 'bg-red-500 text-white' },
-  maintenance: { label: 'Under Maintenance', cls: 'bg-yellow-400 text-green-950' },
+  available: { label: 'Available', cls: 'bg-green-500 text-green-950 shadow-sm' },
+  unavailable: { label: 'Unavailable', cls: 'bg-red-500 text-white shadow-sm' },
+  maintenance: { label: 'Under Maintenance', cls: 'bg-yellow-400 text-green-950 shadow-sm' },
 }
 
 export default function CourtBooking() {
@@ -26,89 +27,162 @@ export default function CourtBooking() {
   const q = search.toLowerCase()
   const filtered = courts.filter((c) => {
     if (onlyAvailable && c.status !== 'available') return false
-    return c.name.toLowerCase().includes(q) || (c.category || '').toLowerCase().includes(q)
+    return (
+      c.name.toLowerCase().includes(q) ||
+      (c.category || '').toLowerCase().includes(q) ||
+      (c.amenities || '').toLowerCase().includes(q)
+    )
   })
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <div className="mb-6">
-        <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Court Booking</h1>
-        <p className="text-gray-600 text-sm">Choose a court to reserve</p>
-      </div>
+    <div className="max-w-7xl mx-auto">
+      {/* Header & Search/Filter Bar */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-widest text-green-950/75 mb-1">
+            Reservations
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-bold text-green-950 tracking-tight">
+            Court Booking
+          </h1>
+          <p className="text-green-950/80 text-base mt-1">
+            Choose an available pickleball court to view live time slots
+          </p>
+        </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-6">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search courts"
-          className="w-full sm:max-w-xs rounded-lg p-2.5 text-base bg-white border border-green-300 focus:outline-none focus:border-green-600"
-        />
-        <label className="flex items-center gap-3 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={onlyAvailable}
-            onChange={(e) => setOnlyAvailable(e.target.checked)}
-            className="h-5 w-5 accent-green-600"
-          />
-          <span className="text-sm">Available only</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 sm:w-72">
+            <Search
+              size={18}
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-green-300"
+            />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search courts or amenities..."
+              className="w-full rounded-xl pl-11 pr-4 py-3 text-base bg-green-900 text-white placeholder-green-300/70 border border-green-500/30 shadow-sm focus:outline-none focus:border-green-400 transition"
+            />
+          </div>
+
+          <label className="inline-flex items-center gap-2.5 bg-green-900 text-white border border-green-500/30 px-5 py-3 rounded-xl shadow-sm cursor-pointer select-none hover:bg-green-800/90 transition">
+            <input
+              type="checkbox"
+              checked={onlyAvailable}
+              onChange={(e) => setOnlyAvailable(e.target.checked)}
+              className="h-4 w-4 rounded accent-green-500 cursor-pointer"
+            />
+            <span className="text-base font-medium text-green-100 flex items-center gap-2">
+              <SlidersHorizontal size={16} className="text-green-400" />
+              Available only
+            </span>
+          </label>
+        </div>
       </div>
 
       {error && (
-        <p className="bg-red-100 text-red-700 border border-red-300 p-3 rounded-lg mb-4">{error}</p>
+        <p className="bg-red-100 text-red-700 border border-red-300 p-4 rounded-xl mb-5 text-base">
+          {error}
+        </p>
       )}
-      {loading && <p className="text-green-900">Loading...</p>}
+      {loading && <p className="text-green-950 font-medium text-base">Loading...</p>}
       {!loading && !error && filtered.length === 0 && (
-        <p className="text-green-900">No courts found.</p>
+        <div className="bg-green-900 text-white border border-green-500/30 rounded-2xl p-10 text-center shadow-md">
+          <p className="text-lg font-semibold text-green-100">No courts found.</p>
+          <p className="text-sm text-green-300/80 mt-1">
+            Try adjusting your search or unchecking "Available only".
+          </p>
+        </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+      {/* Courts Grid (Full-Bleed Image + Thin Green Borders + Larger Text) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map((c) => {
-          const st = STATUS[c.status]
+          const st = STATUS[c.status] || STATUS.available
+          const amenityTags = c.amenities
+            ? c.amenities.split(',').map((item) => item.trim()).filter(Boolean)
+            : []
+
           return (
             <div
               key={c.id}
-              className="bg-green-900 text-white border border-green-800 rounded-2xl overflow-hidden flex flex-col shadow-lg"
+              className="bg-green-900 text-white border border-green-500/30 hover:border-green-400/70 rounded-2xl overflow-hidden flex flex-col shadow-xl transition"
             >
-              <div className="relative">
+              {/* Full-Bleed Image */}
+              <div className="relative h-56 bg-green-950 border-b border-green-500/20">
                 {c.image ? (
-                  <img src={`/uploads/${c.image}`} alt={c.name} className="h-44 w-full object-cover" />
+                  <img
+                    src={`/uploads/${c.image}`}
+                    alt={c.name}
+                    className="h-full w-full object-cover"
+                  />
                 ) : (
-                  <div className="h-44 bg-green-800 flex items-center justify-center text-green-300">
+                  <div className="h-full flex items-center justify-center text-green-300/60 text-base">
                     No image
                   </div>
                 )}
                 <span
-                  className={`absolute top-3 right-3 text-xs font-semibold px-2.5 py-1 rounded-full ${st.cls}`}
+                  className={`absolute top-3.5 right-3.5 text-xs font-bold px-3.5 py-1.5 rounded-full ${st.cls}`}
                 >
                   {st.label}
                 </span>
               </div>
 
-              <div className="p-4 flex-1 flex flex-col gap-1.5">
-                <h2 className="text-lg font-bold">{c.name}</h2>
-                {c.category && <p className="text-sm text-green-300">{c.category}</p>}
-                {c.description && (
-                  <p className="text-sm text-green-50 line-clamp-2">{c.description}</p>
-                )}
-                {c.amenities && <p className="text-xs text-green-200">Amenities: {c.amenities}</p>}
-                <p className="text-xl font-bold text-green-300 mt-auto pt-3">
-                  ₱{Number(c.hourly_rate).toFixed(2)}
-                  <span className="text-sm font-normal text-green-200"> / hour</span>
-                </p>
+              {/* Spacious Card Body */}
+              <div className="p-6 flex-1 flex flex-col">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                    {c.name}
+                  </h2>
+                  {c.category && (
+                    <span className="text-xs font-semibold px-3 py-1 rounded-full bg-green-950 text-green-200 border border-green-500/30 shrink-0">
+                      {c.category}
+                    </span>
+                  )}
+                </div>
 
-                {c.status === 'available' ? (
-                  <Link
-                    to={`/book/${c.id}`}
-                    className="mt-3 block text-center bg-green-500 hover:bg-green-400 text-green-950 font-semibold rounded-lg py-2.5 transition"
-                  >
-                    Book Now
-                  </Link>
-                ) : (
-                  <div className="mt-3 text-center border border-green-700 text-green-300 rounded-lg py-2.5 cursor-not-allowed">
-                    {c.status === 'maintenance' ? 'Under maintenance' : 'Not available'}
+                {c.description && (
+                  <p className="text-base text-green-100/85 line-clamp-2 mt-2.5 leading-relaxed">
+                    {c.description}
+                  </p>
+                )}
+
+                {amenityTags.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    {amenityTags.map((tag, index) => (
+                      <span
+                        key={index}
+                        className="text-xs sm:text-sm font-medium bg-green-950/90 text-green-200 border border-green-500/30 px-3 py-1 rounded-full"
+                      >
+                        <span className="text-green-400 mr-1">#</span>
+                        {tag}
+                      </span>
+                    ))}
                   </div>
                 )}
+
+                {/* Bottom Price & Action Bar */}
+                <div className="mt-auto pt-5 mt-6 border-t border-green-500/25 flex items-center justify-between gap-4">
+                  <div>
+                    <span className="text-xl sm:text-2xl font-bold text-white">
+                      ₱{Number(c.hourly_rate).toFixed(2)}
+                    </span>
+                    <span className="text-sm text-green-200/80"> / hour</span>
+                  </div>
+
+                  {c.status === 'available' ? (
+                    <Link
+                      to={`/book/${c.id}`}
+                      className="inline-flex items-center gap-1.5 bg-green-500 hover:bg-green-400 text-green-950 font-bold text-base rounded-xl px-5 py-2.5 transition shadow-sm"
+                    >
+                      Book Now
+                      <ArrowUpRight size={18} />
+                    </Link>
+                  ) : (
+                    <div className="border border-green-500/30 text-green-300/70 text-sm font-semibold rounded-xl px-4 py-2.5 cursor-not-allowed">
+                      {c.status === 'maintenance' ? 'Under maintenance' : 'Not available'}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )

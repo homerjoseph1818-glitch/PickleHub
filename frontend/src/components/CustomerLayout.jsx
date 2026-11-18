@@ -8,6 +8,7 @@ import Avatar from './Avatar'
 import { useAuth } from '../context/AuthContext'
 import LogoutButton from './LogoutButton'
 
+
 // Dagdag ka lang ng isang line dito kapag may bagong customer page
 const links = [
   { to: '/home', label: 'Home', icon: LayoutDashboard },
