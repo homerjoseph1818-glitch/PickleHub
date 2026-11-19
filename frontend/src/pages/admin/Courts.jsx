@@ -9,7 +9,7 @@ const STATUS = {
 }
 
 const emptyForm = {
-  name: '', description: '', category: '', amenities: '',
+  name: '', description: '', category: 'Indoor', amenities: '',
   hourly_rate: '', status: 'available',
 }
 
@@ -58,7 +58,7 @@ export default function Courts() {
     setForm({
       name: court.name,
       description: court.description || '',
-      category: court.category || '',
+      category: court.category || 'Indoor',
       amenities: court.amenities || '',
       hourly_rate: court.hourly_rate,
       status: court.status,
@@ -137,7 +137,7 @@ export default function Courts() {
       )}
       {loading && <p className="text-gray-600">Loading...</p>}
       {!loading && !error && courts.length === 0 && (
-        <p className="text-green-600">No courts yet. Click "Add Court" to create one.</p>
+        <p className="text-green-900">No courts yet. Click "Add Court" to create one.</p>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -171,7 +171,7 @@ export default function Courts() {
                 <span className="text-sm font-normal text-green-200"> / hour</span>
               </p>
 
-                            <div className="flex gap-2 pt-3">
+              <div className="flex gap-2 pt-3">
                 <button
                   onClick={() => openEdit(c)}
                   className="flex-1 border border-green-500 text-green-50 hover:bg-green-800 rounded-lg py-2 transition"
@@ -212,19 +212,60 @@ export default function Courts() {
               </p>
             )}
 
-            <input name="name" placeholder="Court name" required
-              value={form.name} onChange={handleChange} className={inputClass} />
-            <input name="category" placeholder="Category (e.g. Indoor, Outdoor)"
-              value={form.category} onChange={handleChange} className={inputClass} />
-            <textarea name="description" placeholder="Description" rows="2"
-              value={form.description} onChange={handleChange} className={inputClass} />
-            <input name="amenities" placeholder="Amenities (e.g. Lights, Parking, Water)"
-              value={form.amenities} onChange={handleChange} className={inputClass} />
+            <input
+              name="name"
+              placeholder="Court name"
+              required
+              value={form.name}
+              onChange={handleChange}
+              className={inputClass}
+            />
+
+            <select
+              name="category"
+              value={form.category}
+              onChange={handleChange}
+              required
+              className={inputClass}
+            >
+              <option value="Indoor">Indoor</option>
+              <option value="Outdoor">Outdoor</option>
+            </select>
+
+            <textarea
+              name="description"
+              placeholder="Description"
+              rows="2"
+              value={form.description}
+              onChange={handleChange}
+              className={inputClass}
+            />
+            <input
+              name="amenities"
+              placeholder="Amenities (e.g. Lights, Parking, Water)"
+              value={form.amenities}
+              onChange={handleChange}
+              className={inputClass}
+            />
 
             <div className="grid grid-cols-2 gap-3">
-              <input name="hourly_rate" type="number" min="0" step="50" placeholder="Rate / hour (₱)" required
-                value={form.hourly_rate} onChange={handleChange} className={inputClass} />
-              <select name="status" value={form.status} onChange={handleChange} className={inputClass}>
+              <input
+                name="hourly_rate"
+                type="number"
+                min="0"
+                step="50"
+                placeholder="Rate / hour (₱)"
+                required
+                value={form.hourly_rate}
+                onChange={handleChange}
+                className={inputClass}
+              />
+              <select
+                name="status"
+                value={form.status}
+                onChange={handleChange}
+                className={inputClass}
+              >
                 <option value="available">Available</option>
                 <option value="unavailable">Unavailable</option>
                 <option value="maintenance">Maintenance</option>

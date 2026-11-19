@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   Clock,
@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Loader2,
   Layers,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 import api from '../../services/api'
 import BookingRules from '../../components/BookingRules'
@@ -106,6 +108,9 @@ export default function Schedule() {
   const [blockMsg, setBlockMsg] = useState('')
   const [adding, setAdding] = useState(false)
 
+  const tabsRef = useRef(null)
+  const tabItemRefs = useRef({})
+
   const today = new Date().toLocaleDateString('en-CA')
 
   // 1. kunin ang listahan ng courts
@@ -121,6 +126,14 @@ export default function Schedule() {
       .catch((err) => setError(err.response?.data?.message || 'Failed to load courts'))
       .finally(() => setLoading(false))
   }, [])
+
+  // Auto-scroll active court tab into view sa white bar
+  useEffect(() => {
+    const activeEl = tabItemRefs.current[courtId]
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    }
+  }, [courtId, courts])
 
   // 2. kunin ang schedule tuwing magpapalit ng court
   useEffect(() => {
@@ -152,6 +165,11 @@ export default function Schedule() {
       })
       .catch((err) => setError(err.response?.data?.message || 'Failed to load schedule'))
   }, [courtId])
+
+  const scrollTabs = (dir) => {
+    if (!tabsRef.current) return
+    tabsRef.current.scrollBy({ left: dir * 220, behavior: 'smooth' })
+  }
 
   const refreshBlocked = async () => {
     const { data } = await api.get(`/schedules/${courtId}`)
@@ -268,19 +286,38 @@ export default function Schedule() {
 
       {courts.length > 0 && (
         <div className="space-y-5">
-          {/* Segmented Court Tabs Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white/85 border border-green-300 rounded-2xl p-2 shadow-2xs">
-            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Select court">
+          {/* Scrollable Segmented Court Tabs Bar with Left/Right Arrows */}
+          <div className="flex items-center gap-1.5 sm:gap-2 bg-white/90 border border-green-300 rounded-2xl p-2 shadow-2xs">
+            {courts.length > 1 && (
+              <button
+                type="button"
+                onClick={() => scrollTabs(-1)}
+                aria-label="Scroll courts left"
+                className="h-9 w-9 shrink-0 rounded-xl bg-green-950/5 border border-green-300 text-green-950 flex items-center justify-center active:scale-95 cursor-pointer"
+              >
+                <ChevronLeft size={18} />
+              </button>
+            )}
+
+            <div
+              ref={tabsRef}
+              role="tablist"
+              aria-label="Select court"
+              className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
               {courts.map((c) => {
                 const active = String(c.id) === String(courtId)
                 return (
                   <button
                     key={c.id}
+                    ref={(el) => {
+                      tabItemRefs.current[String(c.id)] = el
+                    }}
                     type="button"
                     role="tab"
                     aria-selected={active}
                     onClick={() => setCourtId(String(c.id))}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition ${
+                    className={`shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
                       active
                         ? 'bg-green-900 text-white shadow-sm'
                         : 'text-green-950/75 hover:text-green-950 hover:bg-green-900/10'
@@ -297,9 +334,20 @@ export default function Schedule() {
               })}
             </div>
 
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-green-900/80 pr-2.5">
+            {courts.length > 1 && (
+              <button
+                type="button"
+                onClick={() => scrollTabs(1)}
+                aria-label="Scroll courts right"
+                className="h-9 w-9 shrink-0 rounded-xl bg-green-950/5 border border-green-300 text-green-950 flex items-center justify-center active:scale-95 cursor-pointer"
+              >
+                <ChevronRight size={18} />
+              </button>
+            )}
+
+            <div className="hidden md:flex items-center gap-1.5 text-xs text-green-900/80 pl-2 pr-2.5 border-l border-green-200 shrink-0">
               <Layers size={14} className="text-green-700" />
-              <span>{courts.length} court(s) configured</span>
+              <span>{courts.length} court(s)</span>
             </div>
           </div>
 

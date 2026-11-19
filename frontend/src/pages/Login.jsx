@@ -48,7 +48,7 @@ export default function Login() {
 
             <div className="relative h-36 sm:h-44 rounded-2xl overflow-hidden border border-green-700/60 shadow-inner">
               <img
-                src="/bgpicklehub.jpg"
+                src="/penguin.webp"
                 alt="PickleHub Court"
                 className="h-full w-full object-cover"
               />

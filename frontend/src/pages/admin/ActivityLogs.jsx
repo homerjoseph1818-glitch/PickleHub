@@ -255,7 +255,7 @@ export default function ActivityLogs() {
         ['customer', 'Customer'],
       ]
     : [
-        ['', 'All (mine + customer bookings)'],
+        ['', 'All '],
         ['admin', 'Admin (me)'],
         ['customer', 'Customer bookings'],
       ]

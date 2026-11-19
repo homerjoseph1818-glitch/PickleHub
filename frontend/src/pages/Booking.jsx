@@ -100,7 +100,7 @@ export default function Booking() {
 
   const court = courts.find((c) => String(c.id) === String(courtId))
   const slots = avail?.slots || []
-  const maxH = avail?.max_hours || 4
+  const maxH = avail?.max_hours ?? 4
 
   const selectedRanges = groupSlotsToRanges(selectedSlots)
   const totalHours = selectedSlots.length
