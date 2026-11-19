@@ -8,6 +8,9 @@ body,
   width: 100%;
   min-height: 100dvh;
 }
+body {
+  background-color: #B8C49A;
+}
 
 body {
   overflow-x: hidden;

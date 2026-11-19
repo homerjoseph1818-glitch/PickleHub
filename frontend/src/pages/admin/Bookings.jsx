@@ -14,6 +14,12 @@ import {
   CalendarDays,
   Receipt,
   CreditCard,
+  Settings,
+  CalendarClock,
+  AlertTriangle,
+  CheckCircle2,
+  History,
+  Pencil,
 } from 'lucide-react'
 import api from '../../services/api'
 import { useSearchParams } from 'react-router-dom'
@@ -22,7 +28,7 @@ const PAGE_SIZE = 10
 
 const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const fmt12 = (t) => {
-  const h = Number(t.slice(0, 2))
+  const h = Number(t.slice(0, 2)) % 24
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
 const money = (n) => `₱${Number(n).toFixed(2)}`
@@ -42,6 +48,11 @@ const STATUS_BADGE = {
   rejected: 'bg-red-500 text-white',
   cancelled: 'bg-gray-400 text-green-950',
 }
+const RESCHED_BADGE = {
+  pending: 'bg-amber-400 text-green-950',
+  approved: 'bg-green-400 text-green-950',
+  rejected: 'bg-red-500 text-white',
+}
 const PAY_LABEL = { unpaid: 'Unpaid', pending: 'To verify', verified: 'Paid', rejected: 'Rejected' }
 const PAY_BADGE = {
   unpaid: 'bg-gray-400 text-green-950',
@@ -49,7 +60,16 @@ const PAY_BADGE = {
   verified: 'bg-green-500 text-green-950',
   rejected: 'bg-red-500 text-white',
 }
-const TABS = ['all', 'pending', 'approved', 'completed', 'rejected', 'cancelled']
+const TABS = ['all', 'pending', 'reschedules', 'approved', 'completed', 'rejected', 'cancelled']
+const TAB_LABELS = {
+  all: 'All',
+  pending: 'Pending',
+  reschedules: 'Reschedule Requests',
+  approved: 'Approved',
+  completed: 'Completed',
+  rejected: 'Rejected',
+  cancelled: 'Cancelled',
+}
 
 const SORTERS = {
   newest: (a, b) => new Date(b.created_at) - new Date(a.created_at) || b.id - a.id,
@@ -72,6 +92,7 @@ function Row({ label, children }) {
 
 export default function Bookings() {
   const [bookings, setBookings] = useState([])
+  const [allCourts, setAllCourts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [copiedRef, setCopiedRef] = useState('')
@@ -88,6 +109,17 @@ export default function Bookings() {
   const [sort, setSort] = useState('newest')
   const [page, setPage] = useState(1)
 
+  // Policy Settings Modal
+  const [policyOpen, setPolicyOpen] = useState(false)
+  const [policyForm, setPolicyForm] = useState({
+    reschedule_deadline_hours: 24,
+    reschedule_after_approval_hours: 0,
+    max_reschedules_per_booking: 1,
+  })
+  const [policySaving, setPolicySaving] = useState(false)
+  const [policyMsg, setPolicyMsg] = useState('')
+  const [policyError, setPolicyError] = useState('')
+
   // details
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -96,10 +128,27 @@ export default function Bookings() {
   const [actionBusy, setActionBusy] = useState(false)
   const [actionError, setActionError] = useState('')
 
+  // Reschedule review & admin edit state inside modal
+  const [reschedEditMode, setReschedEditMode] = useState(false)
+  const [reschedEditForm, setReschedEditForm] = useState({
+    new_court_id: '',
+    new_booking_date: '',
+    new_start_time: '',
+    new_end_time: '',
+  })
+  const [reschedRejectMode, setReschedRejectMode] = useState(false)
+  const [reschedNote, setReschedNote] = useState('')
+  const [reschedBusy, setReschedBusy] = useState(false)
+  const [reschedError, setReschedError] = useState('')
+
   const load = async () => {
     try {
-      const { data } = await api.get('/bookings/admin')
-      setBookings(data)
+      const [bRes, cRes] = await Promise.all([
+        api.get('/bookings/admin'),
+        api.get('/courts').catch(() => ({ data: [] })),
+      ])
+      setBookings(bRes.data)
+      setAllCourts(cRes.data)
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to load bookings')
     } finally {
@@ -107,13 +156,54 @@ export default function Bookings() {
     }
   }
 
+  const loadPolicy = async () => {
+    try {
+      const { data } = await api.get('/settings/rules')
+      setPolicyForm({
+        reschedule_deadline_hours: data.reschedule_deadline_hours ?? 24,
+        reschedule_after_approval_hours: data.reschedule_after_approval_hours ?? 0,
+        max_reschedules_per_booking: data.max_reschedules_per_booking ?? 1,
+      })
+    } catch {
+      /* ignore */
+    }
+  }
+
   useEffect(() => {
     load()
+    loadPolicy()
   }, [])
 
   useEffect(() => {
     setPage(1)
   }, [tab, search, courtFilter, payFilter, from, to, sort])
+
+  const openPolicyModal = () => {
+    setPolicyMsg('')
+    setPolicyError('')
+    loadPolicy()
+    setPolicyOpen(true)
+  }
+
+  const savePolicy = async (e) => {
+    e.preventDefault()
+    setPolicySaving(true)
+    setPolicyMsg('')
+    setPolicyError('')
+    try {
+      const { data } = await api.put('/settings/rules', {
+        reschedule_deadline_hours: Number(policyForm.reschedule_deadline_hours),
+        reschedule_after_approval_hours: Number(policyForm.reschedule_after_approval_hours),
+        max_reschedules_per_booking: Number(policyForm.max_reschedules_per_booking),
+      })
+      setPolicyMsg(data.message || 'Policy settings saved')
+      setTimeout(() => setPolicyOpen(false), 900)
+    } catch (err) {
+      setPolicyError(err.response?.data?.message || 'Failed to save policy settings')
+    } finally {
+      setPolicySaving(false)
+    }
+  }
 
   const copyRef = (ref) => {
     navigator.clipboard.writeText(ref)
@@ -124,6 +214,15 @@ export default function Bookings() {
   const fetchDetail = async (id) => {
     const { data } = await api.get(`/bookings/admin/${id}`)
     setDetail(data)
+    const p = data?.reschedules?.find((r) => r.status === 'pending')
+    if (p) {
+      setReschedEditForm({
+        new_court_id: String(p.new_court_id),
+        new_booking_date: p.new_booking_date,
+        new_start_time: p.new_start_time,
+        new_end_time: p.new_end_time,
+      })
+    }
   }
 
   const openDetail = async (b) => {
@@ -131,6 +230,10 @@ export default function Bookings() {
     setActionMode(null)
     setNote('')
     setActionError('')
+    setReschedEditMode(false)
+    setReschedRejectMode(false)
+    setReschedNote('')
+    setReschedError('')
     setDetailLoading(true)
     try {
       await fetchDetail(b.id)
@@ -146,6 +249,8 @@ export default function Bookings() {
     setDetail(null)
     setDetailLoading(false)
     setActionMode(null)
+    setReschedEditMode(false)
+    setReschedRejectMode(false)
   }
 
   const runQuickAction = async (b, action, confirmText) => {
@@ -182,15 +287,58 @@ export default function Bookings() {
     }
   }
 
-  const count = (key) =>
-    key === 'all' ? bookings.length : bookings.filter((b) => b.status === key).length
+  const handleReviewReschedule = async (reqId, decision) => {
+    setReschedError('')
+    if (decision === 'reject' && reschedNote.trim().length < 3) {
+      setReschedError('Please enter a reason for rejecting this reschedule request')
+      return
+    }
+    if (
+      decision === 'approve' &&
+      !window.confirm(
+        reschedEditMode
+          ? 'Approve with your edited schedule? The old time slot will be released and your edited schedule will take effect immediately.'
+          : 'Approve this reschedule? The old time slot will be released and the new schedule will take effect immediately.'
+      )
+    ) {
+      return
+    }
+
+    setReschedBusy(true)
+    try {
+      const payload = {
+        decision,
+        note: reschedNote,
+        ...(decision === 'approve' && reschedEditMode ? reschedEditForm : {}),
+      }
+      await api.patch(`/bookings/admin/reschedules/${reqId}`, payload)
+      setReschedEditMode(false)
+      setReschedRejectMode(false)
+      setReschedNote('')
+      await Promise.all([load(), fetchDetail(detail.id)])
+    } catch (err) {
+      setReschedError(err.response?.data?.message || 'Failed to process reschedule request')
+    } finally {
+      setReschedBusy(false)
+    }
+  }
+
+  const count = (key) => {
+    if (key === 'all') return bookings.length
+    if (key === 'reschedules') return bookings.filter((b) => !!b.pending_reschedule_id).length
+    return bookings.filter((b) => b.status === key).length
+  }
 
   const courts = Array.from(new Map(bookings.map((b) => [b.court_id, b.court_name])))
 
   const q = search.trim().toLowerCase()
   const filtered = bookings
     .filter((b) => {
-      if (tab !== 'all' && b.status !== tab) return false
+      if (tab === 'reschedules') {
+        if (!b.pending_reschedule_id) return false
+      } else if (tab !== 'all' && b.status !== tab) {
+        return false
+      }
       if (
         q &&
         !(
@@ -232,57 +380,75 @@ export default function Bookings() {
   const btnDanger =
     'rounded-xl border border-red-400/70 text-red-300 hover:bg-red-500/20 font-medium px-4 py-2.5 disabled:opacity-50 transition cursor-pointer'
 
+  const pendingResched = detail?.reschedules?.find((r) => r.status === 'pending')
+  const editedCourtObj = allCourts.find((c) => String(c.id) === String(reschedEditForm.new_court_id))
+
   return (
     <div className="space-y-5">
-      {/* Header + Segmented Status Tabs */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+      {/* Header + Policy Settings Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Booking Management</h1>
-          <p className="text-green-950/75 text-sm">Review payments and approve customer bookings</p>
+          <p className="text-green-950/75 text-sm">
+            Review payments, approve customer bookings, and manage reschedule requests
+          </p>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto bg-white/90 border border-green-300 rounded-2xl p-1.5 shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {TABS.map((t) => {
-            const c = count(t)
-            const active = tab === t
-            const hasPendingAlert = t === 'pending' && c > 0
-            return (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTab(t)}
-                className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold capitalize transition cursor-pointer ${
-                  active
-                    ? 'bg-green-900 text-white shadow-sm'
-                    : 'text-green-950/75 hover:text-green-950 hover:bg-green-900/10'
-                }`}
-              >
-                {hasPendingAlert && (
-                  <span className="h-2 w-2 rounded-full bg-yellow-400 animate-pulse" />
-                )}
-                <span>{t}</span>
-                <span
-                  className={`text-xs px-2 py-0.5 rounded-full ${
-                    active
-                      ? 'bg-green-500 text-green-950 font-bold'
-                      : 'bg-green-950/10 text-green-950'
-                  }`}
-                >
-                  {c}
-                </span>
-              </button>
-            )
-          })}
-        </div>
+        <button
+          type="button"
+          onClick={openPolicyModal}
+          className="inline-flex items-center gap-2 self-start sm:self-auto bg-green-900 hover:bg-green-800 text-white border border-green-700 font-semibold text-sm rounded-xl px-4 py-2.5 shadow-sm transition cursor-pointer"
+        >
+          <Settings size={16} className="text-green-400" />
+          Policy Settings
+        </button>
       </div>
 
-      {/* Light Frosted Filter Bar (breaks up the dark green blocks) */}
+      {/* Segmented Status Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto bg-white/90 border border-green-300 rounded-2xl p-1.5 shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {TABS.map((t) => {
+          const c = count(t)
+          const active = tab === t
+          const hasAlert = (t === 'pending' || t === 'reschedules') && c > 0
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                active
+                  ? 'bg-green-900 text-white shadow-sm'
+                  : 'text-green-950/75 hover:text-green-950 hover:bg-green-900/10'
+              }`}
+            >
+              {hasAlert && (
+                <span
+                  className={`h-2 w-2 rounded-full animate-pulse ${
+                    t === 'reschedules' ? 'bg-sky-400' : 'bg-yellow-400'
+                  }`}
+                />
+              )}
+              <span>{TAB_LABELS[t]}</span>
+              <span
+                className={`text-xs px-2 py-0.5 rounded-full ${
+                  active
+                    ? 'bg-green-500 text-green-950 font-bold'
+                    : 'bg-green-950/10 text-green-950'
+                }`}
+              >
+                {c}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Light Frosted Filter Bar */}
       <div
-  style={{ backgroundColor: 'rgba(148, 197, 143, 0.49)' }}
-  className="backdrop-blur-md border border-green-950/15 rounded-2xl p-4 shadow-sm space-y-3"
->
+        style={{ backgroundColor: 'rgba(148, 197, 143, 0.49)' }}
+        className="backdrop-blur-md border border-green-950/15 rounded-2xl p-4 shadow-sm space-y-3"
+      >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
-          {/* Search */}
           <div className="sm:col-span-2 lg:col-span-4">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
               Search
@@ -311,7 +477,6 @@ export default function Bookings() {
             </div>
           </div>
 
-          {/* Court */}
           <div className="lg:col-span-2">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
               Court
@@ -330,7 +495,6 @@ export default function Bookings() {
             </select>
           </div>
 
-          {/* Payment */}
           <div className="lg:col-span-2">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
               Payment
@@ -348,7 +512,6 @@ export default function Bookings() {
             </select>
           </div>
 
-          {/* Play Date From */}
           <div className="lg:col-span-2">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
               From date
@@ -361,7 +524,6 @@ export default function Bookings() {
             />
           </div>
 
-          {/* Play Date To */}
           <div className="lg:col-span-2">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
               To date
@@ -376,7 +538,6 @@ export default function Bookings() {
           </div>
         </div>
 
-        {/* Bottom Filter Bar: Count + Sort + Clear */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-green-950/10 text-xs sm:text-sm">
           <div className="flex items-center gap-3 text-green-950/80">
             <span className="inline-flex items-center gap-1.5">
@@ -442,7 +603,7 @@ export default function Bookings() {
       {filtered.length > 0 && (
         <div className="bg-green-900 text-white border border-green-800 rounded-2xl overflow-hidden shadow-lg">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[940px] text-left text-sm">
+            <table className="w-full min-w-[960px] text-left text-sm">
               <thead className="bg-green-950 text-green-300 text-xs uppercase tracking-wider">
                 <tr>
                   <th className="px-4 py-3.5">Reference</th>
@@ -459,7 +620,11 @@ export default function Bookings() {
                 {paginated.map((b) => (
                   <tr
                     key={b.id}
-                    className="align-middle hover:bg-green-800/40 transition-colors"
+                    className={`align-middle transition-colors ${
+                      b.pending_reschedule_id
+                        ? 'bg-sky-950/35 hover:bg-sky-900/35'
+                        : 'hover:bg-green-800/40'
+                    }`}
                   >
                     <td className="px-4 py-3.5">
                       <div className="flex items-center gap-1.5">
@@ -517,11 +682,18 @@ export default function Bookings() {
                     </td>
 
                     <td className="px-4 py-3.5 text-center">
-                      <span
-                        className={`inline-block text-xs px-3 py-1 rounded-full font-semibold capitalize ${STATUS_BADGE[b.status]}`}
-                      >
-                        {b.status}
-                      </span>
+                      <div className="inline-flex flex-col items-center gap-1">
+                        <span
+                          className={`inline-block text-xs px-3 py-1 rounded-full font-semibold capitalize ${STATUS_BADGE[b.status]}`}
+                        >
+                          {b.status}
+                        </span>
+                        {b.pending_reschedule_id && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-400 text-green-950">
+                            <CalendarClock size={10} /> Reschedule Req
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-4 py-3.5 text-right">
@@ -566,10 +738,14 @@ export default function Bookings() {
 
                         <button
                           onClick={() => openDetail(b)}
-                          className="inline-flex items-center gap-1.5 border border-green-500 text-green-50 hover:bg-green-300 hover:text-green-950 hover:border-green-300 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer"
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                            b.pending_reschedule_id
+                              ? 'bg-sky-400 hover:bg-sky-300 text-green-950 font-bold'
+                              : 'border border-green-500 text-green-50 hover:bg-green-300 hover:text-green-950 hover:border-green-300'
+                          }`}
                         >
                           <Eye size={14} />
-                          View
+                          {b.pending_reschedule_id ? 'Review' : 'View'}
                         </button>
                       </div>
                     </td>
@@ -616,7 +792,126 @@ export default function Bookings() {
         </div>
       )}
 
-      {/* details modal */}
+      {/* ================= POLICY SETTINGS MODAL ================= */}
+      {policyOpen && (
+        <div
+          onClick={() => setPolicyOpen(false)}
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={savePolicy}
+            className="bg-green-950 border border-green-800 text-white rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Settings size={18} className="text-green-400" />
+                <h2 className="text-lg font-bold text-green-300">Cancellation & Reschedule Policy</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPolicyOpen(false)}
+                className="p-1.5 rounded-lg text-green-300 hover:bg-green-900 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="text-xs text-green-200/85 bg-green-900/50 border border-green-800 rounded-xl p-3">
+              All GCash payments are strictly non-refundable. Configure below when and how many times customers can request a schedule change.
+            </p>
+
+            {policyError && (
+              <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-xs p-2.5 rounded-xl">
+                {policyError}
+              </p>
+            )}
+            {policyMsg && (
+              <p className="bg-green-500/20 text-green-200 border border-green-400/40 text-xs p-2.5 rounded-xl">
+                {policyMsg}
+              </p>
+            )}
+
+            <div className="space-y-3">
+              <label className="block text-xs text-green-200">
+                Reschedule Deadline (Hours before scheduled play)
+                <input
+                  type="number"
+                  min="0"
+                  max="720"
+                  required
+                  value={policyForm.reschedule_deadline_hours}
+                  onChange={(e) =>
+                    setPolicyForm({ ...policyForm, reschedule_deadline_hours: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400"
+                />
+                <span className="block text-[11px] text-green-300/75 mt-1">
+                  e.g. 24 means requests must be submitted at least 24 hours before play time.
+                </span>
+              </label>
+
+              <label className="block text-xs text-green-200">
+                Post-Approval Window (Hours after booking approval · 0 = no limit)
+                <input
+                  type="number"
+                  min="0"
+                  max="720"
+                  required
+                  value={policyForm.reschedule_after_approval_hours}
+                  onChange={(e) =>
+                    setPolicyForm({
+                      ...policyForm,
+                      reschedule_after_approval_hours: e.target.value,
+                    })
+                  }
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400"
+                />
+                <span className="block text-[11px] text-green-300/75 mt-1">
+                  Limits how many hours after admin approval a customer can request a reschedule.
+                </span>
+              </label>
+
+              <label className="block text-xs text-green-200">
+                Max Reschedules per Booking (0 = disable rescheduling)
+                <input
+                  type="number"
+                  min="0"
+                  max="10"
+                  required
+                  value={policyForm.max_reschedules_per_booking}
+                  onChange={(e) =>
+                    setPolicyForm({
+                      ...policyForm,
+                      max_reschedules_per_booking: e.target.value,
+                    })
+                  }
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400"
+                />
+              </label>
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setPolicyOpen(false)}
+                className="flex-1 border border-green-700 text-green-100 hover:bg-green-900 rounded-xl py-2.5 text-sm font-semibold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={policySaving}
+                className="flex-1 bg-green-500 hover:bg-green-400 text-green-950 font-bold rounded-xl py-2.5 text-sm disabled:opacity-50 transition cursor-pointer"
+              >
+                {policySaving ? 'Saving...' : 'Save Policy'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= BOOKING DETAILS & RESCHEDULE REVIEW MODAL ================= */}
       {(detail || detailLoading) && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-green-950 border border-green-800 text-white rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-2xl">
@@ -644,6 +939,247 @@ export default function Bookings() {
                   </div>
                 </div>
 
+                {/* PENDING RESCHEDULE REQUEST REVIEW CARD (WITH ADMIN EDIT) */}
+                {pendingResched && (
+                  <section className="bg-sky-950/90 border-2 border-sky-400/60 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-300">
+                        <CalendarClock size={14} />
+                        Pending Reschedule Request
+                      </h3>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-sky-200">
+                          Used: {detail.reschedule_count}/{policyForm.max_reschedules_per_booking}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReschedEditMode((v) => !v)
+                            setReschedRejectMode(false)
+                            setReschedError('')
+                          }}
+                          className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                            reschedEditMode
+                              ? 'bg-amber-400 text-green-950 border-amber-300'
+                              : 'bg-sky-900/80 text-sky-200 border-sky-400/40 hover:bg-sky-800'
+                          }`}
+                        >
+                          <Pencil size={11} />
+                          {reschedEditMode ? 'Editing' : 'Edit Schedule'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Side-by-side Schedule Comparison */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      <div className="bg-green-950/80 border border-green-800 rounded-xl p-3 space-y-0.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-green-400">
+                          Current Schedule
+                        </p>
+                        <p className="font-bold text-white">{pendingResched.old_court_name}</p>
+                        <p className="text-green-200">{fmtDate(pendingResched.old_booking_date)}</p>
+                        <p className="text-green-200">
+                          {fmt12(pendingResched.old_start_time)} – {fmt12(pendingResched.old_end_time)}
+                        </p>
+                      </div>
+
+                      <div className="bg-sky-900/50 border border-sky-400/50 rounded-xl p-3 space-y-0.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                          {reschedEditMode ? 'Adjusted Target Schedule' : 'Requested New Schedule'}
+                        </p>
+                        <p className="font-bold text-white">
+                          {reschedEditMode
+                            ? editedCourtObj?.name || pendingResched.new_court_name
+                            : pendingResched.new_court_name}
+                        </p>
+                        <p className="text-sky-100">
+                          {fmtDate(
+                            reschedEditMode
+                              ? reschedEditForm.new_booking_date
+                              : pendingResched.new_booking_date
+                          )}
+                        </p>
+                        <p className="text-sky-100">
+                          {fmt12(
+                            reschedEditMode
+                              ? reschedEditForm.new_start_time
+                              : pendingResched.new_start_time
+                          )}{' '}
+                          –{' '}
+                          {fmt12(
+                            reschedEditMode
+                              ? reschedEditForm.new_end_time
+                              : pendingResched.new_end_time
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Admin Inline Schedule Editor */}
+                    {reschedEditMode && (
+                      <div className="bg-green-950/90 border border-amber-400/40 rounded-xl p-3 space-y-2.5 text-xs">
+                        <p className="font-bold text-amber-300">
+                          Admin Schedule Override (checked for conflicts on approve)
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <label className="block text-green-200">
+                            Court
+                            <select
+                              value={reschedEditForm.new_court_id}
+                              onChange={(e) =>
+                                setReschedEditForm({
+                                  ...reschedEditForm,
+                                  new_court_id: e.target.value,
+                                })
+                              }
+                              className="mt-1 w-full rounded-lg p-2 bg-green-900 text-white border border-green-700"
+                            >
+                              {allCourts.map((c) => (
+                                <option key={c.id} value={String(c.id)}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block text-green-200">
+                            Date
+                            <input
+                              type="date"
+                              value={reschedEditForm.new_booking_date}
+                              onChange={(e) =>
+                                setReschedEditForm({
+                                  ...reschedEditForm,
+                                  new_booking_date: e.target.value,
+                                })
+                              }
+                              className="mt-1 w-full rounded-lg p-2 bg-green-900 text-white border border-green-700 [color-scheme:dark]"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block text-green-200">
+                            Start Time
+                            <input
+                              type="time"
+                              value={reschedEditForm.new_start_time}
+                              onChange={(e) =>
+                                setReschedEditForm({
+                                  ...reschedEditForm,
+                                  new_start_time: e.target.value,
+                                })
+                              }
+                              className="mt-1 w-full rounded-lg p-2 bg-green-900 text-white border border-green-700 [color-scheme:dark]"
+                            />
+                          </label>
+                          <label className="block text-green-200">
+                            End Time
+                            <input
+                              type="time"
+                              value={reschedEditForm.new_end_time}
+                              onChange={(e) =>
+                                setReschedEditForm({
+                                  ...reschedEditForm,
+                                  new_end_time: e.target.value,
+                                })
+                              }
+                              className="mt-1 w-full rounded-lg p-2 bg-green-900 text-white border border-green-700 [color-scheme:dark]"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    <p className="text-xs text-sky-100">
+                      <strong className="text-sky-300">Customer Reason:</strong> {pendingResched.reason}
+                    </p>
+
+                    {/* Live Availability Indicator (when using customer's requested slot) */}
+                    {!reschedEditMode &&
+                      (Number(pendingResched.conflict_count) > 0 ? (
+                        <div className="flex items-center gap-2 text-xs font-semibold text-red-200 bg-red-500/20 border border-red-400/40 rounded-lg px-3 py-2">
+                          <AlertTriangle size={14} className="text-red-400 shrink-0" />
+                          <span>
+                            Conflict detected! Click <strong>Edit Schedule</strong> to assign another slot, or reject.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 text-xs font-semibold text-green-200 bg-green-500/20 border border-green-400/40 rounded-lg px-3 py-2">
+                          <CheckCircle2 size={14} className="text-green-400 shrink-0" />
+                          <span>Court availability verified — slot is currently open.</span>
+                        </div>
+                      ))}
+
+                    {reschedError && (
+                      <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-xs p-2.5 rounded-lg">
+                        {reschedError}
+                      </p>
+                    )}
+
+                    {reschedRejectMode ? (
+                      <div className="space-y-2 pt-1">
+                        <textarea
+                          rows="2"
+                          value={reschedNote}
+                          onChange={(e) => setReschedNote(e.target.value)}
+                          placeholder="Reason for rejecting reschedule request..."
+                          className="w-full rounded-xl p-2.5 text-xs bg-green-950 text-white placeholder-green-300/60 border border-sky-400/40 focus:outline-none"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReschedRejectMode(false)
+                              setReschedNote('')
+                              setReschedError('')
+                            }}
+                            className="flex-1 rounded-xl border border-green-700 text-xs py-2 font-semibold hover:bg-green-900 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reschedBusy}
+                            onClick={() => handleReviewReschedule(pendingResched.id, 'reject')}
+                            className="flex-1 rounded-xl bg-red-500 hover:bg-red-600 text-white text-xs font-bold py-2 disabled:opacity-50 cursor-pointer"
+                          >
+                            {reschedBusy ? 'Rejecting...' : 'Confirm Reject'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={
+                            reschedBusy ||
+                            (!reschedEditMode && Number(pendingResched.conflict_count) > 0)
+                          }
+                          onClick={() => handleReviewReschedule(pendingResched.id, 'approve')}
+                          className="flex-1 rounded-xl bg-sky-400 hover:bg-sky-300 text-green-950 font-bold text-xs py-2.5 disabled:opacity-40 transition cursor-pointer"
+                        >
+                          {reschedBusy
+                            ? 'Updating...'
+                            : reschedEditMode
+                            ? 'Approve Edited Schedule'
+                            : 'Approve & Update Schedule'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reschedBusy}
+                          onClick={() => {
+                            setReschedRejectMode(true)
+                            setReschedEditMode(false)
+                          }}
+                          className="flex-1 rounded-xl border border-red-400/70 text-red-200 hover:bg-red-500/20 font-semibold text-xs py-2.5 transition cursor-pointer"
+                        >
+                          Reject Request
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 {/* Customer Card */}
                 <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2">
                   <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
@@ -667,6 +1203,12 @@ export default function Bookings() {
                     {fmt12(detail.start_time)} - {fmt12(detail.end_time)} (
                     {(toMin(detail.end_time) - toMin(detail.start_time)) / 60} hr)
                   </Row>
+                  <Row label="Reschedules Used">
+                    {detail.reschedule_count} of {policyForm.max_reschedules_per_booking}
+                  </Row>
+                  {detail.policy_accepted_at && (
+                    <Row label="Policy Agreed">{fmtDateTime(detail.policy_accepted_at)}</Row>
+                  )}
                 </section>
 
                 {/* Price Card */}
@@ -725,10 +1267,51 @@ export default function Bookings() {
                   )}
                 </section>
 
+                {/* Reschedule Audit History */}
+                {detail.reschedules?.length > 0 && (
+                  <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2.5">
+                    <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                      <History size={13} />
+                      Reschedule History ({detail.reschedules.length})
+                    </h3>
+                    <div className="space-y-2">
+                      {detail.reschedules.map((r) => (
+                        <div
+                          key={r.id}
+                          className="bg-green-950/80 border border-green-800 rounded-xl p-3 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-green-300">{fmtDateTime(r.created_at)}</span>
+                            <span className={`px-2 py-0.5 rounded-full font-bold capitalize ${RESCHED_BADGE[r.status]}`}>
+                              {r.status}
+                            </span>
+                          </div>
+                          <p className="text-white">
+                            {r.old_court_name} ({fmtDate(r.old_booking_date)} {fmt12(r.old_start_time)}–{fmt12(r.old_end_time)}) →{' '}
+                            <strong>
+                              {r.new_court_name} ({fmtDate(r.new_booking_date)} {fmt12(r.new_start_time)}–{fmt12(r.new_end_time)})
+                            </strong>
+                          </p>
+                          <p className="text-green-200/85">Reason: {r.reason}</p>
+                          {r.admin_note && <p className="text-amber-200">Note: {r.admin_note}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 {detail.admin_note && (
-                  <section className="bg-yellow-400/10 border border-yellow-400/30 rounded-xl p-3.5">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-300 mb-1">Admin Note</h3>
+                  <section className="bg-yellow-400/10 border border-yellow-400/30 rounded-xl p-3.5 space-y-1">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-300">
+                      {detail.status === 'cancelled' ? 'Cancellation Details' : 'Admin Note'}
+                    </h3>
                     <p className="text-sm text-yellow-100">{detail.admin_note}</p>
+                    {detail.status === 'cancelled' && (
+                      <p className="text-xs text-amber-200/80">
+                        Cancelled by {detail.cancelled_by || 'user'}
+                        {detail.cancelled_at ? ` on ${fmtDateTime(detail.cancelled_at)}` : ''} · Strict No-Refund Policy applied.
+                      </p>
+                    )}
                   </section>
                 )}
 

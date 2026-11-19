@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  AlertTriangle,
   ArrowUpRight,
   Calendar,
+  CalendarClock,
   CalendarX,
   Check,
   ChevronDown,
@@ -15,10 +17,12 @@ import {
   Download,
   ExternalLink,
   Hash,
+  History,
   Info,
   MapPin,
   RotateCcw,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
@@ -53,6 +57,12 @@ const STATUS_BADGE = {
   cancelled: 'bg-stone-300 text-green-950 shadow-sm',
 }
 
+const RESCHED_BADGE = {
+  pending: 'bg-amber-400 text-green-950',
+  approved: 'bg-green-400 text-green-950',
+  rejected: 'bg-red-500 text-white',
+}
+
 const CARD_ACCENT = {
   pending: 'border-l-4 border-l-yellow-400',
   approved: 'border-l-4 border-l-green-400',
@@ -70,8 +80,15 @@ const PAY_BADGE = {
   rejected: 'bg-red-500 text-white',
 }
 
+const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+const endMin = (t) => {
+  const m = toMin(t)
+  return m === 23 * 60 + 59 ? 24 * 60 : m
+}
+const toTime = (m) =>
+  `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const fmt12 = (t) => {
-  const h = Number(t.slice(0, 2))
+  const h = Number(t.slice(0, 2)) % 24
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
 const money = (n) => `₱${Number(n).toFixed(2)}`
@@ -114,14 +131,67 @@ const hintFor = (b, now) => {
   return ''
 }
 
+const getRescheduleEligibility = (b, rules, now) => {
+  if (b.phase !== 'approved') return { allowed: false, reason: '' }
+
+  const pendingReq = (b.reschedules || []).find((r) => r.status === 'pending')
+  if (pendingReq) {
+    return { allowed: false, reason: 'Reschedule request pending admin approval' }
+  }
+
+  const maxResched = rules.max_reschedules_per_booking ?? 1
+  const used = Number(b.reschedule_count || 0)
+  if (maxResched <= 0) {
+    return { allowed: false, reason: 'Rescheduling is currently disabled' }
+  }
+  if (used >= maxResched) {
+    return { allowed: false, reason: `Maximum reschedules reached (${used}/${maxResched})` }
+  }
+
+  const playStart = new Date(`${b.booking_date}T${b.start_time}:00`)
+  const hoursUntilPlay = (playStart - now) / (1000 * 60 * 60)
+  const deadlineHrs = rules.reschedule_deadline_hours ?? 24
+  if (hoursUntilPlay < deadlineHrs) {
+    return {
+      allowed: false,
+      reason: `Reschedule closed (must request at least ${deadlineHrs}h before play)`,
+    }
+  }
+
+  const afterApprovalHrs = rules.reschedule_after_approval_hours ?? 0
+  if (afterApprovalHrs > 0 && b.approved_at) {
+    const hoursSinceApproval = (now - new Date(b.approved_at)) / (1000 * 60 * 60)
+    if (hoursSinceApproval > afterApprovalHrs) {
+      return {
+        allowed: false,
+        reason: `Post-approval window expired (${afterApprovalHrs}h after approval)`,
+      }
+    }
+  }
+
+  return { allowed: true, reason: `${maxResched - used} reschedule(s) left` }
+}
+
+const getOriginalCourtCost = (b) => {
+  const rentalsTotal = (b.rentals || []).reduce((s, r) => s + Number(r.amount), 0)
+  return Math.round((Number(b.total_amount) + Number(b.discount_amount) - rentalsTotal) * 100) / 100
+}
+
 export default function MyBookings({ mode = 'active' }) {
   const cfg = MODES[mode]
   const [params] = useSearchParams()
+  const today = new Date().toLocaleDateString('en-CA')
 
   const initialTab = cfg.phases.includes(params.get('tab')) ? params.get('tab') : 'all'
 
   const [bookings, setBookings] = useState([])
+  const [courts, setCourts] = useState([])
   const [venue, setVenue] = useState(null)
+  const [rules, setRules] = useState({
+    reschedule_deadline_hours: 24,
+    reschedule_after_approval_hours: 0,
+    max_reschedules_per_booking: 1,
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useState(initialTab)
@@ -129,17 +199,37 @@ export default function MyBookings({ mode = 'active' }) {
   const [sort, setSort] = useState('newest')
   const [page, setPage] = useState(1)
   const [openId, setOpenId] = useState(null)
-  const [busyId, setBusyId] = useState(null)
   const [copiedRef, setCopiedRef] = useState('')
+
+  // Cancel modal state
+  const [cancelTarget, setCancelTarget] = useState(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelBusy, setCancelBusy] = useState(false)
+  const [cancelError, setCancelError] = useState('')
+
+  // Reschedule modal state
+  const [reschedTarget, setReschedTarget] = useState(null)
+  const [newCourtId, setNewCourtId] = useState('')
+  const [newDate, setNewDate] = useState('')
+  const [newStart, setNewStart] = useState('')
+  const [reschedReason, setReschedReason] = useState('')
+  const [availSlots, setAvailSlots] = useState([])
+  const [availLoading, setAvailLoading] = useState(false)
+  const [reschedBusy, setReschedBusy] = useState(false)
+  const [reschedError, setReschedError] = useState('')
 
   const load = async () => {
     try {
-      const [bRes, vRes] = await Promise.all([
+      const [bRes, vRes, cRes, rRes] = await Promise.all([
         api.get('/bookings/mine'),
         api.get('/settings/location').catch(() => ({ data: null })),
+        api.get('/courts').catch(() => ({ data: [] })),
+        api.get('/settings/rules').catch(() => ({ data: null })),
       ])
       setBookings(bRes.data)
       setVenue(vRes.data)
+      setCourts(cRes.data)
+      if (rRes.data) setRules((prev) => ({ ...prev, ...rRes.data }))
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to load bookings')
     } finally {
@@ -167,17 +257,118 @@ export default function MyBookings({ mode = 'active' }) {
     setTimeout(() => setCopiedRef(''), 1500)
   }
 
-  const cancel = async (b) => {
-    if (!window.confirm(`Cancel booking ${b.reference_no}?`)) return
-    setBusyId(b.id)
+  /* ---------- Cancel Flow ---------- */
+  const openCancelModal = (b) => {
+    setCancelTarget(b)
+    setCancelReason('')
+    setCancelError('')
+  }
+
+  const submitCancel = async (e) => {
+    e.preventDefault()
+    if (!cancelTarget) return
+    setCancelBusy(true)
+    setCancelError('')
     try {
-      await api.patch(`/bookings/${b.id}/cancel`)
+      await api.patch(`/bookings/${cancelTarget.id}/cancel`, { reason: cancelReason })
+      setCancelTarget(null)
       await load()
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to cancel')
-      await load()
+      setCancelError(err.response?.data?.message || 'Failed to cancel booking')
     } finally {
-      setBusyId(null)
+      setCancelBusy(false)
+    }
+  }
+
+  /* ---------- Reschedule Flow ---------- */
+  const openRescheduleModal = (b) => {
+    setReschedTarget(b)
+    setNewCourtId(String(b.court_id))
+    setNewDate(b.booking_date >= today ? b.booking_date : today)
+    setNewStart('')
+    setReschedReason('')
+    setReschedError('')
+  }
+
+  useEffect(() => {
+    if (!reschedTarget || !newCourtId || !newDate) return
+    setAvailLoading(true)
+    setNewStart('')
+    api
+      .get('/bookings/availability', { params: { court_id: newCourtId, date: newDate } })
+      .then(({ data }) => {
+        setAvailSlots(data?.open ? data.slots || [] : [])
+      })
+      .catch(() => setAvailSlots([]))
+      .finally(() => setAvailLoading(false))
+  }, [reschedTarget, newCourtId, newDate])
+
+  // Strict same-duration & exact same-rate windows only
+  const getValidRescheduleWindows = () => {
+    if (!reschedTarget || !availSlots.length) return []
+    const durationHours = (endMin(reschedTarget.end_time) - toMin(reschedTarget.start_time)) / 60
+    const targetCourtCost = getOriginalCourtCost(reschedTarget)
+
+    const windows = []
+    for (let i = 0; i <= availSlots.length - durationHours; i++) {
+      const slice = availSlots.slice(i, i + durationHours)
+      let ok = true
+      let cost = 0
+      for (let j = 0; j < slice.length; j++) {
+        if (!slice[j].available) {
+          ok = false
+          break
+        }
+        if (j > 0 && toMin(slice[j].start) !== toMin(slice[j - 1].end)) {
+          ok = false
+          break
+        }
+        cost = Math.round((cost + Number(slice[j].rate ?? 0)) * 100) / 100
+      }
+      if (!ok) continue
+
+      const start = slice[0].start
+      const end = slice[slice.length - 1].end
+
+      if (
+        String(reschedTarget.court_id) === String(newCourtId) &&
+        reschedTarget.booking_date === newDate &&
+        reschedTarget.start_time === start
+      ) {
+        continue
+      }
+
+      if (Math.abs(cost - targetCourtCost) < 0.01) {
+        windows.push({ start, end, cost })
+      }
+    }
+    return windows
+  }
+
+  const matchingWindows = getValidRescheduleWindows()
+
+  const submitReschedule = async (e) => {
+    e.preventDefault()
+    if (!reschedTarget || !newStart) return
+    const durationMins = endMin(reschedTarget.end_time) - toMin(reschedTarget.start_time)
+    const computedEnd = toTime(toMin(newStart) + durationMins)
+
+    setReschedBusy(true)
+    setReschedError('')
+    try {
+      await api.post(`/bookings/${reschedTarget.id}/reschedule`, {
+        new_court_id: Number(newCourtId),
+        new_booking_date: newDate,
+        new_start_time: newStart,
+        new_end_time: computedEnd,
+        reason: reschedReason,
+      })
+      setReschedTarget(null)
+      await load()
+    } catch (err) {
+      setReschedError(err.response?.data?.message || 'Failed to submit reschedule request')
+    } finally {
+      setReschedBusy(false)
     }
   }
 
@@ -221,6 +412,8 @@ export default function MyBookings({ mode = 'active' }) {
   const mapUrl = mapQuery
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`
     : ''
+
+  const usableCourts = courts.filter((c) => c.status === 'available')
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -378,17 +571,21 @@ export default function MyBookings({ mode = 'active' }) {
       {/* Bookings List */}
       <div className="space-y-4">
         {paginated.map((b) => {
-          const rentalsTotal = b.rentals.reduce((s, r) => s + Number(r.amount), 0)
-          const courtAmount = Number(b.total_amount) + Number(b.discount_amount) - rentalsTotal
+          const courtAmount = getOriginalCourtCost(b)
           const hint = hintFor(b, now)
           const open = openId === b.id
+          const latestResched = (b.reschedules || [])[0]
+          const elig = getRescheduleEligibility(b, rules, now)
+          const canCancel =
+            ['pending', 'approved'].includes(b.phase) &&
+            new Date(`${b.booking_date}T${b.start_time}:00`) > now
 
           return (
             <article
               key={b.id}
               className={`bg-green-900 text-white border border-green-500/30 hover:border-green-400/60 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl transition ${CARD_ACCENT[b.phase] || ''}`}
             >
-              {/* Top Row: Court Name + Copyable Reference + Status Badge */}
+              {/* Top Row */}
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2.5">
@@ -409,6 +606,11 @@ export default function MyBookings({ mode = 'active' }) {
                         <Copy size={12} className="text-green-400/75" />
                       )}
                     </button>
+                    {Number(b.reschedule_count) > 0 && (
+                      <span className="text-xs font-semibold bg-sky-400/20 border border-sky-400/40 text-sky-200 px-2.5 py-0.5 rounded-full">
+                        Rescheduled ({b.reschedule_count}/{rules.max_reschedules_per_booking})
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-green-300/75 mt-1">
                     Booked {fmtDateTime(b.created_at)}
@@ -461,6 +663,43 @@ export default function MyBookings({ mode = 'active' }) {
                 </div>
               </div>
 
+              {/* Latest Reschedule Request Status Banner */}
+              {latestResched && (
+                <div
+                  className={`rounded-xl p-3.5 border text-xs sm:text-sm space-y-1.5 ${
+                    latestResched.status === 'pending'
+                      ? 'bg-amber-950/80 border-amber-400/50 text-amber-100'
+                      : latestResched.status === 'approved'
+                      ? 'bg-green-950/90 border-green-400/40 text-green-100'
+                      : 'bg-red-950/75 border-red-400/45 text-red-100'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <CalendarClock size={15} className="shrink-0" />
+                      Reschedule Request
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full ${RESCHED_BADGE[latestResched.status]}`}
+                    >
+                      {latestResched.status === 'pending' ? 'Pending Admin Approval' : latestResched.status}
+                    </span>
+                  </div>
+                  <p>
+                    Requested: <strong>{latestResched.new_court_name}</strong> ·{' '}
+                    <strong>{fmtDate(latestResched.new_booking_date)}</strong> ({fmt12(latestResched.new_start_time)} – {fmt12(latestResched.new_end_time)})
+                  </p>
+                  {latestResched.status === 'pending' && (
+                    <p className="text-xs text-amber-200/85">
+                      Your original schedule ({b.court_name}, {fmtDate(b.booking_date)}) remains active until approved.
+                    </p>
+                  )}
+                  {latestResched.admin_note && (
+                    <p className="text-xs opacity-90">Admin note: {latestResched.admin_note}</p>
+                  )}
+                </div>
+              )}
+
               {b.rentals.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm">
                   <span className="font-semibold text-green-300 mr-1">Rentals:</span>
@@ -482,45 +721,94 @@ export default function MyBookings({ mode = 'active' }) {
                 </div>
               )}
 
-              {['rejected', 'cancelled'].includes(b.phase) && (
-                <p className="text-sm bg-red-500/15 border border-red-400/40 text-red-100 rounded-xl p-3.5">
-                  {b.admin_note === 'Cancelled by customer'
-                    ? 'You cancelled this booking.'
-                    : `Reason: ${b.admin_note || 'No reason given'}`}
-                </p>
+              {/* Reschedule Restriction Notice on Approved Bookings */}
+              {b.phase === 'approved' && !elig.allowed && elig.reason && (
+                <div className="flex items-center gap-2 text-xs text-green-200/85 bg-green-950/70 border border-green-500/20 rounded-xl px-3.5 py-2.5">
+                  <AlertTriangle size={14} className="text-amber-300 shrink-0" />
+                  <span>{elig.reason}</span>
+                </div>
               )}
 
-              {/* Expandable Price Breakdown, Venue Location & Receipt Screenshot */}
-              {open && (
-                <div className="bg-green-950/85 border border-green-500/25 rounded-xl p-4 sm:p-5 space-y-3.5 text-sm sm:text-base">
-                  <p className="text-xs font-bold uppercase tracking-wider text-green-400">
-                    Price Breakdown
+              {['rejected', 'cancelled'].includes(b.phase) && (
+                <div className="text-sm bg-red-500/15 border border-red-400/40 text-red-100 rounded-xl p-3.5 space-y-1">
+                  <p>
+                    {b.admin_note?.startsWith('Cancelled by customer')
+                      ? b.admin_note
+                      : `Reason: ${b.admin_note || 'No reason given'}`}
                   </p>
-                  <div className="space-y-2">
-                    <div className="flex justify-between gap-3">
-                      <span className="text-green-200">Court Fee</span>
-                      <span className="font-medium">{money(courtAmount)}</span>
-                    </div>
-                    {b.rentals.map((r, i) => (
-                      <div key={i} className="flex justify-between gap-3">
-                        <span className="text-green-200">
-                          {r.item_name} × {r.quantity}
-                          {r.pricing_type === 'per_hour' ? ' (per hour)' : ''}
-                        </span>
-                        <span className="font-medium">{money(r.amount)}</span>
+                  {b.phase === 'cancelled' && b.payment_status === 'verified' && (
+                    <p className="text-xs text-amber-200 font-semibold">
+                      Strict No-Refund Policy applied — no refund issued.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Expandable Details */}
+              {open && (
+                <div className="bg-green-950/85 border border-green-500/25 rounded-xl p-4 sm:p-5 space-y-4 text-sm sm:text-base">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-green-400 mb-2">
+                      Price Breakdown
+                    </p>
+                    <div className="space-y-2">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-green-200">Court Fee</span>
+                        <span className="font-medium">{money(courtAmount)}</span>
                       </div>
-                    ))}
-                    {Number(b.discount_amount) > 0 && (
-                      <div className="flex justify-between gap-3 text-green-300">
-                        <span>Promo {b.promo_code ? `(${b.promo_code})` : ''}</span>
-                        <span>- {money(b.discount_amount)}</span>
+                      {b.rentals.map((r, i) => (
+                        <div key={i} className="flex justify-between gap-3">
+                          <span className="text-green-200">
+                            {r.item_name} × {r.quantity}
+                            {r.pricing_type === 'per_hour' ? ' (per hour)' : ''}
+                          </span>
+                          <span className="font-medium">{money(r.amount)}</span>
+                        </div>
+                      ))}
+                      {Number(b.discount_amount) > 0 && (
+                        <div className="flex justify-between gap-3 text-green-300">
+                          <span>Promo {b.promo_code ? `(${b.promo_code})` : ''}</span>
+                          <span>- {money(b.discount_amount)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-3 border-t border-green-500/25 pt-2.5 text-base sm:text-lg font-bold text-green-300">
+                        <span>Total Paid / Due</span>
+                        <span>{money(b.total_amount)}</span>
                       </div>
-                    )}
-                    <div className="flex justify-between gap-3 border-t border-green-500/25 pt-2.5 text-base sm:text-lg font-bold text-green-300">
-                      <span>Total Paid / Due</span>
-                      <span>{money(b.total_amount)}</span>
                     </div>
                   </div>
+
+                  {/* Reschedule Audit History */}
+                  {(b.reschedules || []).length > 0 && (
+                    <div className="border-t border-green-500/25 pt-3.5 space-y-2">
+                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                        <History size={13} /> Reschedule History
+                      </p>
+                      <div className="space-y-2">
+                        {b.reschedules.map((r) => (
+                          <div
+                            key={r.id}
+                            className="bg-green-900/60 border border-green-800 rounded-xl p-3 text-xs space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-green-300">Submitted {fmtDateTime(r.created_at)}</span>
+                              <span className={`px-2 py-0.5 rounded-full font-bold capitalize ${RESCHED_BADGE[r.status]}`}>
+                                {r.status}
+                              </span>
+                            </div>
+                            <p className="text-green-100">
+                              {r.old_court_name} ({fmtDate(r.old_booking_date)} {fmt12(r.old_start_time)}–{fmt12(r.old_end_time)}) →{' '}
+                              <strong>
+                                {r.new_court_name} ({fmtDate(r.new_booking_date)} {fmt12(r.new_start_time)}–{fmt12(r.new_end_time)})
+                              </strong>
+                            </p>
+                            <p className="text-green-200/80">Reason: {r.reason}</p>
+                            {r.admin_note && <p className="text-amber-200">Admin: {r.admin_note}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Venue Location Box */}
                   {(venue?.name || venue?.address) && (
@@ -581,15 +869,29 @@ export default function MyBookings({ mode = 'active' }) {
                 </button>
 
                 <div className="flex flex-wrap items-center gap-2 ml-auto">
-                  {b.status === 'pending' && (
+                  {b.phase === 'approved' && (
                     <button
-                      disabled={busyId === b.id}
-                      onClick={() => cancel(b)}
-                      className="rounded-xl border border-red-400/60 text-red-200 font-semibold text-xs sm:text-sm hover:bg-red-500/20 px-4 py-2.5 transition disabled:opacity-50 cursor-pointer"
+                      type="button"
+                      disabled={!elig.allowed}
+                      onClick={() => openRescheduleModal(b)}
+                      title={elig.reason}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/60 text-sky-200 font-semibold text-xs sm:text-sm hover:bg-sky-500/20 px-4 py-2.5 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      {busyId === b.id ? 'Cancelling...' : 'Cancel booking'}
+                      <CalendarClock size={15} />
+                      Request Reschedule
                     </button>
                   )}
+
+                  {canCancel && (
+                    <button
+                      type="button"
+                      onClick={() => openCancelModal(b)}
+                      className="rounded-xl border border-red-400/60 text-red-200 font-semibold text-xs sm:text-sm hover:bg-red-500/20 px-4 py-2.5 transition cursor-pointer"
+                    >
+                      Cancel booking
+                    </button>
+                  )}
+
                   <button
                     onClick={() => setOpenId(open ? null : b.id)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-green-500/40 text-green-50 font-semibold text-xs sm:text-sm hover:bg-green-800 px-4 py-2.5 transition cursor-pointer"
@@ -640,6 +942,251 @@ export default function MyBookings({ mode = 'active' }) {
               <ChevronRight size={16} />
             </button>
           </div>
+        </div>
+      )}
+
+      {/* ================= CANCEL MODAL (WITH STRICT NO-REFUND WARNING) ================= */}
+      {cancelTarget && (
+        <div
+          onClick={() => setCancelTarget(null)}
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={submitCancel}
+            className="bg-green-950 border border-green-800 text-white rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-red-300">Cancel Reservation</h2>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                className="p-1.5 rounded-lg text-green-300 hover:bg-green-900 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="bg-green-900/60 border border-green-800 rounded-xl p-3.5 text-xs space-y-1">
+              <p className="font-mono font-bold text-green-300">{cancelTarget.reference_no}</p>
+              <p className="text-white font-semibold">{cancelTarget.court_name}</p>
+              <p className="text-green-200">
+                {fmtDate(cancelTarget.booking_date)} · {fmt12(cancelTarget.start_time)} – {fmt12(cancelTarget.end_time)}
+              </p>
+            </div>
+
+            {/* Strict No-Refund Policy Warning */}
+            <div className="bg-red-950/80 border-2 border-red-400/50 rounded-xl p-3.5 flex items-start gap-3 text-xs text-red-100 leading-relaxed">
+              <ShieldAlert size={18} className="text-red-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold uppercase tracking-wider text-red-300">
+                  Strict No-Refund Policy
+                </p>
+                <p>
+                  Cancelling this booking will <strong>NOT trigger a refund</strong> of your{' '}
+                  <strong>{money(cancelTarget.total_amount)}</strong> payment, regardless of when you cancel.
+                </p>
+                {cancelTarget.phase === 'approved' && (
+                  <p className="text-amber-200">
+                    Tip: If you still plan to play on another day, consider clicking <strong>Request Reschedule</strong> instead.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {cancelError && (
+              <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-xs p-2.5 rounded-xl">
+                {cancelError}
+              </p>
+            )}
+
+            <label className="block text-xs text-green-200">
+              Reason for cancellation (optional)
+              <textarea
+                rows="2"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="e.g. Change of plans"
+                className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white placeholder-green-300/60 border border-green-700 focus:outline-none focus:border-green-400"
+              />
+            </label>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                className="flex-1 border border-green-700 text-green-100 hover:bg-green-900 rounded-xl py-2.5 text-sm font-semibold transition cursor-pointer"
+              >
+                Keep Booking
+              </button>
+              <button
+                type="submit"
+                disabled={cancelBusy}
+                className="flex-1 bg-red-500 hover:bg-red-600 text-white font-bold rounded-xl py-2.5 text-sm disabled:opacity-50 transition cursor-pointer"
+              >
+                {cancelBusy ? 'Cancelling...' : 'Confirm Cancel (No Refund)'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= REQUEST RESCHEDULE MODAL ================= */}
+      {reschedTarget && (
+        <div
+          onClick={() => setReschedTarget(null)}
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={submitReschedule}
+            className="bg-green-950 border border-green-800 text-white rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-sky-300">Request Reschedule</h2>
+                <p className="text-xs text-green-300 font-mono">{reschedTarget.reference_no}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReschedTarget(null)}
+                className="p-1.5 rounded-lg text-green-300 hover:bg-green-900 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Current Schedule Summary */}
+            <div className="bg-green-900/60 border border-green-800 rounded-xl p-3.5 text-xs space-y-1">
+              <p className="uppercase tracking-wider font-bold text-green-400">Current Schedule</p>
+              <p className="text-sm font-bold text-white">{reschedTarget.court_name}</p>
+              <p className="text-green-200">
+                {fmtDate(reschedTarget.booking_date)} · {fmt12(reschedTarget.start_time)} – {fmt12(reschedTarget.end_time)} (
+                {(endMin(reschedTarget.end_time) - toMin(reschedTarget.start_time)) / 60} hr · Court fee:{' '}
+                {money(getOriginalCourtCost(reschedTarget))})
+              </p>
+            </div>
+
+            {reschedError && (
+              <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-xs p-2.5 rounded-xl">
+                {reschedError}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-xs text-green-200">
+                New Court
+                <select
+                  value={newCourtId}
+                  onChange={(e) => setNewCourtId(e.target.value)}
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400"
+                >
+                  {usableCourts.map((c) => {
+                    const durationHours =
+                      (endMin(reschedTarget.end_time) - toMin(reschedTarget.start_time)) / 60
+                    const origCourtCost = getOriginalCourtCost(reschedTarget)
+                    const minPossible = Number(c.hourly_rate) * durationHours
+                    const maxPossible =
+                      (c.peak_hourly_rate != null
+                        ? Math.max(Number(c.hourly_rate), Number(c.peak_hourly_rate))
+                        : Number(c.hourly_rate)) * durationHours
+                    const canMatch =
+                      String(c.id) === String(reschedTarget.court_id) ||
+                      (origCourtCost >= minPossible - 0.01 && origCourtCost <= maxPossible + 0.01)
+
+                    return (
+                      <option key={c.id} value={String(c.id)} disabled={!canMatch}>
+                        {c.name} (₱{Number(c.hourly_rate).toFixed(0)}/hr)
+                        {!canMatch ? ' — Different rate' : ''}
+                      </option>
+                    )
+                  })}
+                </select>
+              </label>
+
+              <label className="block text-xs text-green-200">
+                New Date
+                <input
+                  type="date"
+                  min={today}
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400 [color-scheme:dark]"
+                />
+              </label>
+            </div>
+
+            {/* Available Matching Time Windows */}
+            <div>
+              <p className="text-xs font-semibold text-green-200 mb-2">
+                Select Available Time Slot (Same duration & exact court rate: {money(getOriginalCourtCost(reschedTarget))})
+              </p>
+
+              {availLoading ? (
+                <p className="text-xs text-green-300">Checking court availability...</p>
+              ) : matchingWindows.length === 0 ? (
+                <div className="bg-yellow-400/15 border border-yellow-400/35 text-yellow-200 rounded-xl p-3 text-xs space-y-1">
+                  <p className="font-semibold">No matching slots available on this court/date.</p>
+                  <p className="opacity-85">
+                    Only time slots with the exact same duration and court fee ({money(getOriginalCourtCost(reschedTarget))}) are eligible. Try choosing another date or time window.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+                  {matchingWindows.map((w) => {
+                    const active = newStart === w.start
+                    return (
+                      <button
+                        key={w.start}
+                        type="button"
+                        onClick={() => setNewStart(w.start)}
+                        className={`rounded-xl py-2.5 px-3 text-xs font-semibold border transition cursor-pointer ${
+                          active
+                            ? 'bg-sky-400 text-green-950 border-sky-300 font-bold'
+                            : 'bg-green-900 border-green-700 hover:border-sky-400 text-white'
+                        }`}
+                      >
+                        {fmt12(w.start)} – {fmt12(w.end)}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <label className="block text-xs text-green-200">
+              Reason for rescheduling <span className="text-red-300">*</span>
+              <textarea
+                rows="2"
+                required
+                value={reschedReason}
+                onChange={(e) => setReschedReason(e.target.value)}
+                placeholder="e.g. Work schedule conflict"
+                className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white placeholder-green-300/60 border border-green-700 focus:outline-none focus:border-green-400"
+              />
+            </label>
+
+            <p className="text-[11px] text-green-300/85 bg-green-900/50 border border-green-800 rounded-xl p-3">
+              Note: Submitting this request does <strong>not</strong> reserve the new slot yet. Your original schedule stays active until an admin approves your request.
+            </p>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setReschedTarget(null)}
+                className="flex-1 border border-green-700 text-green-100 hover:bg-green-900 rounded-xl py-2.5 text-sm font-semibold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!newStart || reschedReason.trim().length < 3 || reschedBusy}
+                className="flex-1 bg-sky-400 hover:bg-sky-300 text-green-950 font-bold rounded-xl py-2.5 text-sm disabled:opacity-50 transition cursor-pointer"
+              >
+                {reschedBusy ? 'Submitting...' : 'Submit Request'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

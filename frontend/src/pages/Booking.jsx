@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Check, ChevronLeft, ChevronRight, Clock, Download, MapPin, Minus, Plus } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Flame,
+  MapPin,
+  Minus,
+  Plus,
+  ShieldAlert,
+} from 'lucide-react'
 import api from '../services/api'
 import { downloadBookingReceipt } from '../utils/downloadReceipt'
 
@@ -8,10 +20,12 @@ const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const toTime = (m) =>
   `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const fmt12 = (t) => {
+  if (!t) return ''
   const h = Number(t.slice(0, 2)) % 24
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
 const money = (n) => `₱${Number(n).toFixed(2)}`
+const moneyShort = (n) => `₱${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`
 const fmtDate = (s) =>
   new Date(`${s}T00:00:00`).toLocaleDateString(undefined, {
     weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
@@ -22,7 +36,6 @@ const fmtCountdown = (sec) => {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-// Igru-grupo ang magkakatabing 1-hr slots, at ihihiwalay ang may na-skip sa gitna
 const groupSlotsToRanges = (starts) => {
   const sorted = [...starts].sort((a, b) => toMin(a) - toMin(b))
   const ranges = []
@@ -44,13 +57,13 @@ const card = 'bg-green-900 text-white border border-green-500/30 rounded-2xl p-5
 const inputClass =
   'rounded-xl p-2.5 text-base bg-green-950 text-white placeholder-green-300/60 border border-green-500/30 focus:outline-none focus:border-green-400 [color-scheme:dark]'
 const primaryBtn =
-  'bg-green-500 hover:bg-green-400 text-green-950 font-bold rounded-xl px-6 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm'
+  'bg-green-500 hover:bg-green-400 text-green-950 font-bold rounded-xl px-6 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm cursor-pointer'
 const ghostBtn =
-  'border border-green-500/40 text-green-100 hover:bg-green-800 rounded-xl px-6 py-2.5 font-semibold transition'
+  'border border-green-500/40 text-green-100 hover:bg-green-800 rounded-xl px-6 py-2.5 font-semibold transition cursor-pointer'
 const stepBtn =
-  'h-9 w-9 rounded-lg border border-green-500/40 flex items-center justify-center hover:bg-green-800 disabled:opacity-30 disabled:cursor-not-allowed transition'
+  'h-9 w-9 rounded-lg border border-green-500/40 flex items-center justify-center hover:bg-green-800 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer'
 const arrowBtn =
-  'h-10 w-10 shrink-0 rounded-full bg-green-950 border border-green-500/50 flex items-center justify-center text-green-100 active:scale-95 cursor-pointer'
+  'h-10 w-10 shrink-0 rounded-full bg-green-950 border border-green-500/50 flex items-center justify-center text-green-100 active:scale-95 transition-opacity cursor-pointer'
 
 export default function Booking() {
   const { courtId } = useParams()
@@ -62,6 +75,11 @@ export default function Booking() {
   const [courtsLoaded, setCourtsLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [venue, setVenue] = useState(null)
+  const [rules, setRules] = useState({
+    reschedule_deadline_hours: 24,
+    reschedule_after_approval_hours: 0,
+    max_reschedules_per_booking: 1,
+  })
   const [step, setStep] = useState(1)
 
   // 10-minute slot lock state
@@ -94,6 +112,7 @@ export default function Booking() {
   const [copied, setCopied] = useState(false)
   const [receipt, setReceipt] = useState(null)
   const [receiptPreview, setReceiptPreview] = useState(null)
+  const [policyAccepted, setPolicyAccepted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [done, setDone] = useState(null)
@@ -107,6 +126,15 @@ export default function Booking() {
   const rangesSummaryText = selectedRanges
     .map((r) => `${fmt12(r.start)} – ${fmt12(r.end)}`)
     .join(', ')
+
+  const selectedSlotObjs = selectedSlots
+    .map((st) => slots.find((s) => s.start === st))
+    .filter(Boolean)
+  const selectedPeakCount = selectedSlotObjs.filter((s) => s.is_peak).length
+  const estimatedCourtFee = selectedSlotObjs.reduce(
+    (sum, s) => sum + Number(s.rate ?? court?.hourly_rate ?? 0),
+    0
+  )
 
   const usable = courts.filter((c) => c.status === 'available')
   const courtIdx = usable.findIndex((c) => String(c.id) === String(courtId))
@@ -181,6 +209,7 @@ export default function Booking() {
     setPromoCode('')
     setPromoInput('')
     setPromoError('')
+    setPolicyAccepted(false)
   }
 
   const loadPayment = () =>
@@ -207,6 +236,11 @@ export default function Booking() {
     api
       .get('/settings/location')
       .then(({ data }) => setVenue(data))
+      .catch(() => {})
+
+    api
+      .get('/settings/rules')
+      .then(({ data }) => setRules((prev) => ({ ...prev, ...data })))
       .catch(() => {})
 
     loadPayment()
@@ -298,7 +332,6 @@ export default function Booking() {
       })
   }, [step, promoCode])
 
-  /* ---------- lipat ng court (Step 1 Date & time lang) ---------- */
   const goCourt = (dir) => {
     if (!showArrows || usable.length === 0) return
     const next =
@@ -323,7 +356,6 @@ export default function Booking() {
     if (Math.abs(dx) > 50) goCourt(dx < 0 ? 1 : -1)
   }
 
-  /* ---------- toggle individual slots (adjacent OR non-adjacent) ---------- */
   const toggleSlot = (slot) => {
     setSlotHint('')
     const exists = selectedSlots.includes(slot.start)
@@ -416,6 +448,10 @@ export default function Booking() {
       setSubmitError('Please upload your GCash payment screenshot')
       return
     }
+    if (!policyAccepted) {
+      setSubmitError('Please check the box confirming that you agree to the No-Refund and Rescheduling Policy')
+      return
+    }
     setSubmitting(true)
 
     const body = new FormData()
@@ -425,6 +461,7 @@ export default function Booking() {
     body.append('payment_method', method)
     body.append('promo_code', promoCode)
     body.append('rentals', JSON.stringify(rentalsPayload))
+    body.append('policy_accepted', 'true')
     if (lockIds.length) body.append('lock_ids', JSON.stringify(lockIds))
     if (method === 'gcash' && receipt) body.append('receipt', receipt)
 
@@ -452,6 +489,11 @@ export default function Booking() {
     )
   }
   if (!courtsLoaded) return <p className="text-green-900">Loading...</p>
+
+  const hasPeak = court.peak_hourly_rate !== null && court.peak_hourly_rate !== undefined
+  const deadlineHrs = rules.reschedule_deadline_hours ?? 24
+  const afterApprovalHrs = rules.reschedule_after_approval_hours ?? 0
+  const maxResched = rules.max_reschedules_per_booking ?? 1
 
   /* ---------- tapos na ---------- */
   if (done) {
@@ -525,25 +567,12 @@ export default function Booking() {
         ← Back to courts
       </Link>
 
-      {/* Court Card (Arrows shown only on Step 1: Date & time) */}
+      {/* Court Card */}
       <div
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
-        className={`${card} mt-3 mb-5 space-y-3 sm:space-y-0 sm:flex sm:items-center sm:gap-4`}
+        className={`${card} mt-3 mb-5 flex items-center justify-between gap-4`}
       >
-        {/* Desktop Left Arrow */}
-        {showArrows && (
-          <button
-            type="button"
-            onClick={() => goCourt(-1)}
-            aria-label="Previous court"
-            className={`hidden sm:flex ${arrowBtn}`}
-          >
-            <ChevronLeft size={20} />
-          </button>
-        )}
-
-        {/* Court Info */}
         <div className="flex flex-1 min-w-0 items-center gap-3.5 sm:gap-4">
           {court.image ? (
             <img
@@ -557,64 +586,62 @@ export default function Booking() {
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-bold truncate">{court.name}</h1>
             {court.category && <p className="text-xs sm:text-sm text-green-300">{court.category}</p>}
-            <p className="font-semibold text-green-300 text-sm sm:text-base">
-              {money(court.hourly_rate)}{' '}
-              <span className="text-xs sm:text-sm font-normal text-green-200">/ hour</span>
-            </p>
-            {showArrows && courtIdx >= 0 && (
-              <p className="hidden sm:block text-xs text-green-300 mt-0.5">
-                Court {courtIdx + 1} of {usable.length} · use arrows to switch court
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5">
+              <p className="font-semibold text-green-300 text-sm sm:text-base">
+                {money(court.hourly_rate)}{' '}
+                <span className="text-xs sm:text-sm font-normal text-green-200">/ hr</span>
               </p>
-            )}
+              {hasPeak && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 bg-amber-400/15 border border-amber-400/35 px-2 py-0.5 rounded-full">
+                  <Flame size={11} />
+                  Peak: {moneyShort(court.peak_hourly_rate)}/hr ({fmt12(court.peak_start_time)}–{fmt12(court.peak_end_time)})
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Desktop Right Arrow */}
-        {showArrows && (
-          <button
-            type="button"
-            onClick={() => goCourt(1)}
-            aria-label="Next court"
-            className={`hidden sm:flex ${arrowBtn}`}
+        {canSwitch && (
+          <div
+            className={`shrink-0 flex items-center gap-1.5 bg-green-950/90 border border-green-500/30 rounded-full p-1 transition-opacity ${
+              !showArrows ? 'opacity-0 pointer-events-none' : 'opacity-100'
+            }`}
           >
-            <ChevronRight size={20} />
-          </button>
-        )}
-
-        {/* Mobile Court Switcher Bar */}
-        {showArrows && (
-          <div className="flex sm:hidden items-center justify-between pt-3 border-t border-green-500/25">
             <button
               type="button"
               onClick={() => goCourt(-1)}
+              disabled={!showArrows}
               aria-label="Previous court"
-              className={arrowBtn}
+              className="h-8 w-8 rounded-full hover:bg-green-800 flex items-center justify-center text-green-100 active:scale-95 transition cursor-pointer"
             >
-              <ChevronLeft size={20} />
+              <ChevronLeft size={18} />
             </button>
 
-            <span className="text-xs font-semibold text-green-200">
-              {courtIdx >= 0 ? `Court ${courtIdx + 1} of ${usable.length}` : 'Switch court'}
-            </span>
+            {courtIdx >= 0 && (
+              <span className="hidden sm:inline text-xs font-semibold text-green-200 px-1">
+                {courtIdx + 1}/{usable.length}
+              </span>
+            )}
 
             <button
               type="button"
               onClick={() => goCourt(1)}
+              disabled={!showArrows}
               aria-label="Next court"
-              className={arrowBtn}
+              className="h-8 w-8 rounded-full hover:bg-green-800 flex items-center justify-center text-green-100 active:scale-95 transition cursor-pointer"
             >
-              <ChevronRight size={20} />
+              <ChevronRight size={18} />
             </button>
           </div>
         )}
       </div>
 
-      {/* steps */}
+      {/* Step Indicator */}
       <div className="flex gap-2 mb-5">
         {STEPS.map((label, i) => (
           <div
             key={label}
-            className={`flex-1 text-center text-xs sm:text-sm rounded-xl py-2.5 font-semibold border transition ${
+            className={`flex-1 text-center text-xs sm:text-sm rounded-xl py-2.5 font-semibold border transition-colors ${
               step === i + 1
                 ? 'bg-green-900 text-white border-green-500/40 shadow-sm'
                 : step > i + 1
@@ -627,146 +654,152 @@ export default function Booking() {
         ))}
       </div>
 
-      {/* Live 10-Minute Lock Countdown Banner */}
-      {step > 1 && lockIds.length > 0 && (
-        <div
-          className={`mb-5 rounded-xl px-4 py-3 border flex items-center justify-between gap-3 text-sm font-medium shadow-md ${
-            secondsLeft <= 60
-              ? 'bg-red-950/90 text-red-100 border-red-400/50'
-              : 'bg-green-900 text-green-100 border-green-500/40'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <Clock size={16} className={secondsLeft <= 60 ? 'text-red-400 animate-pulse' : 'text-green-400'} />
-            {selectedRanges.length > 1
-              ? `${selectedRanges.length} time slots temporarily reserved while checking out`
-              : 'Slot temporarily reserved for you while checking out'}
-          </span>
-          <span className="font-mono font-bold text-base px-2.5 py-0.5 rounded-lg bg-green-950 text-green-300 border border-green-500/30">
-            {fmtCountdown(secondsLeft)}
-          </span>
-        </div>
-      )}
-
       {/* ---------- STEP 1 ---------- */}
       {step === 1 && (
-        <section className={card}>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <label className="block text-xs font-bold uppercase tracking-wider text-green-300">
-              Date
-              <input
-                type="date"
-                min={today}
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className={`${inputClass} mt-1.5 block font-normal`}
-              />
-            </label>
+        <section className={`${card} min-h-[380px] flex flex-col justify-between`}>
+          <div>
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <label className="block text-xs font-bold uppercase tracking-wider text-green-300">
+                Date
+                <input
+                  type="date"
+                  min={today}
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className={`${inputClass} mt-1.5 block font-normal`}
+                />
+              </label>
 
-            <div className="text-xs text-green-200 bg-green-950/80 border border-green-500/25 rounded-xl px-3.5 py-2.5">
-              Selected:{' '}
-              <span className="font-bold text-green-300">
-                {totalHours} / {maxH} hr{maxH > 1 ? 's' : ''}
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-5">
-            {availLoading && <p className="text-green-200 text-sm">Loading times...</p>}
-
-            {!availLoading && avail && !avail.open && (
-              <p className="bg-yellow-400/20 text-yellow-200 border border-yellow-400/40 rounded-xl p-3.5 text-sm">
-                {avail.reason}
-              </p>
-            )}
-
-            {!availLoading && avail?.open && slots.length === 0 && (
-              <p className="text-green-200 text-sm">No time slots for this date.</p>
-            )}
-
-            {!availLoading && avail?.open && slots.length > 0 && (
-              <>
-                <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-2">
-                  Tap one or more time slots (can be non-consecutive)
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {slots.map((s) => {
-                    const isSelected = selectedSlots.includes(s.start)
-                    return (
-                      <button
-                        key={s.start}
-                        type="button"
-                        disabled={!s.available}
-                        onClick={() => toggleSlot(s)}
-                        className={`rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold border transition ${
-                          isSelected
-                            ? 'bg-green-500 text-green-950 border-green-500'
-                            : s.available
-                            ? 'bg-green-950 border-green-500/30 hover:border-green-400'
-                            : s.locked
-                            ? 'bg-yellow-400/20 border-yellow-400/60 text-yellow-200 cursor-not-allowed'
-                            : 'bg-red-500/15 border-red-500/50 text-red-300 line-through cursor-not-allowed'
-                        }`}
-                      >
-                        {fmt12(s.start)} – {fmt12(s.end)}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {slotHint && <p className="text-sm text-yellow-200 mt-2.5">{slotHint}</p>}
-
-                <div className="flex flex-wrap gap-4 mt-3.5 text-xs text-green-200">
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded bg-green-950 border border-green-500/30" /> Available
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded bg-green-500" /> Selected
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded bg-yellow-400/25 border border-yellow-400/70" /> Held (10m)
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded bg-red-500/15 border border-red-500/50" /> Taken
-                  </span>
-                </div>
-                <p className="text-xs text-green-200/80 mt-2">
-                  Tap any available slots (even with breaks in between). Skipped hours remain open for other players. Selecting Next locks your chosen slots for 10 minutes.
-                </p>
-              </>
-            )}
-          </div>
-
-          {totalHours > 0 && (
-            <div className="mt-5 bg-green-950 border border-green-500/25 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-white">{rangesSummaryText}</p>
-                <p className="text-xs text-green-200">
-                  {totalHours} hour{totalHours > 1 ? 's' : ''} total
-                  {selectedRanges.length > 1 ? ` · ${selectedRanges.length} separate sessions` : ''}
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-sm text-green-100">
-                  Court fee{' '}
-                  <span className="font-semibold text-green-300">
-                    {money(Number(court.hourly_rate) * totalHours)}
-                  </span>
+              <div className="text-xs text-green-200 bg-green-950/80 border border-green-500/25 rounded-xl px-3.5 py-2.5">
+                Selected:{' '}
+                <span className="font-bold text-green-300">
+                  {totalHours} / {maxH} hr{maxH > 1 ? 's' : ''}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedSlots([])
-                    setSlotHint('')
-                    resetChoices()
-                  }}
-                  className="text-sm text-red-300 hover:underline cursor-pointer"
-                >
-                  Clear
-                </button>
               </div>
             </div>
-          )}
+
+            <div className="mt-5">
+              {availLoading && <p className="text-green-200 text-sm">Loading times...</p>}
+
+              {!availLoading && avail && !avail.open && (
+                <p className="bg-yellow-400/20 text-yellow-200 border border-yellow-400/40 rounded-xl p-3.5 text-sm">
+                  {avail.reason}
+                </p>
+              )}
+
+              {!availLoading && avail?.open && slots.length === 0 && (
+                <p className="text-green-200 text-sm">No time slots for this date.</p>
+              )}
+
+              {!availLoading && avail?.open && slots.length > 0 && (
+                <>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-2">
+                    Tap one or more time slots (can be non-consecutive)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {slots.map((s) => {
+                      const isSelected = selectedSlots.includes(s.start)
+                      const slotRate = Number(s.rate ?? court.hourly_rate)
+                      return (
+                        <button
+                          key={s.start}
+                          type="button"
+                          disabled={!s.available}
+                          onClick={() => toggleSlot(s)}
+                          className={`rounded-xl py-2.5 px-2.5 text-xs sm:text-sm font-semibold border transition-colors flex flex-col items-center justify-center gap-0.5 ${
+                            isSelected
+                              ? 'bg-green-500 text-green-950 border-green-500 cursor-pointer'
+                              : s.available
+                              ? s.is_peak
+                                ? 'bg-green-950 border-amber-400/45 hover:border-amber-300 cursor-pointer'
+                                : 'bg-green-950 border-green-500/30 hover:border-green-400 cursor-pointer'
+                              : s.locked
+                              ? 'bg-yellow-400/20 border-yellow-400/60 text-yellow-200 cursor-not-allowed'
+                              : 'bg-red-500/15 border-red-500/50 text-red-300 line-through cursor-not-allowed'
+                          }`}
+                        >
+                          <span>
+                            {fmt12(s.start)} – {fmt12(s.end)}
+                          </span>
+                          {s.available && (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                                isSelected
+                                  ? 'text-green-950/85'
+                                  : s.is_peak
+                                  ? 'text-amber-300'
+                                  : 'text-green-300/80'
+                              }`}
+                            >
+                              {s.is_peak && <Flame size={10} />}
+                              {s.is_peak ? `Peak · ${moneyShort(slotRate)}` : moneyShort(slotRate)}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {slotHint && <p className="text-sm text-yellow-200 mt-2.5">{slotHint}</p>}
+
+                  <div className="flex flex-wrap gap-4 mt-3.5 text-xs text-green-200">
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded bg-green-950 border border-green-500/30" /> Regular
+                    </span>
+                    {hasPeak && (
+                      <span className="flex items-center gap-1.5">
+                        <span className="h-3 w-3 rounded bg-green-950 border border-amber-400/60" /> Peak hour
+                      </span>
+                    )}
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded bg-green-500" /> Selected
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded bg-yellow-400/25 border border-yellow-400/70" /> Held (10m)
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded bg-red-500/15 border border-red-500/50" /> Taken
+                    </span>
+                  </div>
+                  <p className="text-xs text-green-200/80 mt-2">
+                    Tap any available slots (even with breaks in between). Skipped hours remain open for other players. Selecting Next locks your chosen slots for 10 minutes.
+                  </p>
+                </>
+              )}
+            </div>
+
+            {totalHours > 0 && (
+              <div className="mt-5 bg-green-950 border border-green-500/25 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-semibold text-white">{rangesSummaryText}</p>
+                  <p className="text-xs text-green-200">
+                    {totalHours} hour{totalHours > 1 ? 's' : ''} total
+                    {selectedPeakCount > 0 ? ` (${selectedPeakCount} peak hr${selectedPeakCount > 1 ? 's' : ''})` : ''}
+                    {selectedRanges.length > 1 ? ` · ${selectedRanges.length} separate sessions` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm text-green-100">
+                    Court fee{' '}
+                    <span className="font-semibold text-green-300">
+                      {money(estimatedCourtFee)}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSlots([])
+                      setSlotHint('')
+                      resetChoices()
+                    }}
+                    className="text-sm text-red-300 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="flex justify-end mt-6">
             <button
@@ -782,53 +815,73 @@ export default function Booking() {
 
       {/* ---------- STEP 2 ---------- */}
       {step === 2 && (
-        <section className={card}>
-          <h2 className="text-lg font-bold text-green-300">Rentals (optional)</h2>
-          <p className="text-xs text-green-200 mb-3">
-            {fmtDate(date)} · {rangesSummaryText}
-          </p>
+        <section className={`${card} min-h-[380px] flex flex-col justify-between`}>
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 className="text-lg font-bold text-green-300">Rentals (optional)</h2>
+                <p className="text-xs text-green-200">
+                  {fmtDate(date)} · {rangesSummaryText}
+                </p>
+              </div>
 
-          {rentalItems.length === 0 ? (
-            <p className="text-sm text-green-200">No rental items available.</p>
-          ) : (
-            <div>
-              {rentalItems.map((i) => (
+              {lockIds.length > 0 && (
                 <div
-                  key={i.id}
-                  className="flex items-center justify-between gap-3 py-3 border-t border-green-500/20 first:border-t-0"
+                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 border text-xs font-semibold ${
+                    secondsLeft <= 60
+                      ? 'bg-red-950/90 text-red-200 border-red-400/50'
+                      : 'bg-green-950 text-green-200 border-green-500/30'
+                  }`}
                 >
-                  <div className="min-w-0">
-                    <p className="font-medium">{i.name}</p>
-                    <p className="text-xs text-green-200">
-                      {money(i.price)} / {i.pricing_type === 'per_hour' ? 'hour' : 'booking'} ·{' '}
-                      {i.available} available
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => changeQty(i, -1)}
-                      disabled={!(qty[i.id] > 0)}
-                      className={stepBtn}
-                    >
-                      <Minus size={16} />
-                    </button>
-                    <span className="w-6 text-center font-semibold">{qty[i.id] || 0}</span>
-                    <button
-                      type="button"
-                      onClick={() => changeQty(i, 1)}
-                      disabled={(qty[i.id] || 0) >= i.available}
-                      className={stepBtn}
-                    >
-                      <Plus size={16} />
-                    </button>
-                  </div>
+                  <Clock size={14} className={secondsLeft <= 60 ? 'text-red-400 animate-pulse' : 'text-green-400'} />
+                  <span>Held for</span>
+                  <span className="font-mono font-bold text-green-300">{fmtCountdown(secondsLeft)}</span>
                 </div>
-              ))}
+              )}
             </div>
-          )}
 
-          <div className="flex justify-between mt-6">
+            {rentalItems.length === 0 ? (
+              <p className="text-sm text-green-200 py-6">No rental items available.</p>
+            ) : (
+              <div>
+                {rentalItems.map((i) => (
+                  <div
+                    key={i.id}
+                    className="flex items-center justify-between gap-3 py-3 border-t border-green-500/20 first:border-t-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium">{i.name}</p>
+                      <p className="text-xs text-green-200">
+                        {money(i.price)} / {i.pricing_type === 'per_hour' ? 'hour' : 'booking'} ·{' '}
+                        {i.available} available
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => changeQty(i, -1)}
+                        disabled={!(qty[i.id] > 0)}
+                        className={stepBtn}
+                      >
+                        <Minus size={16} />
+                      </button>
+                      <span className="w-6 text-center font-semibold">{qty[i.id] || 0}</span>
+                      <button
+                        type="button"
+                        onClick={() => changeQty(i, 1)}
+                        disabled={(qty[i.id] || 0) >= i.available}
+                        className={stepBtn}
+                      >
+                        <Plus size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-between mt-6 pt-4 border-t border-green-500/20">
             <button onClick={handleBackToStep1} className={ghostBtn}>Back</button>
             <button onClick={() => setStep(3)} className={primaryBtn}>Next</button>
           </div>
@@ -837,12 +890,28 @@ export default function Booking() {
 
       {/* ---------- STEP 3 ---------- */}
       {step === 3 && (
-        <section className={`${card} space-y-5`}>
-          <div>
-            <h2 className="text-lg font-bold text-green-300">Summary</h2>
-            <p className="text-sm text-green-200">
-              {court.name} · {fmtDate(date)} · {rangesSummaryText}
-            </p>
+        <section className={`${card} min-h-[380px] space-y-5`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-green-300">Summary</h2>
+              <p className="text-sm text-green-200">
+                {court.name} · {fmtDate(date)} · {rangesSummaryText}
+              </p>
+            </div>
+
+            {lockIds.length > 0 && (
+              <div
+                className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 border text-xs font-semibold ${
+                  secondsLeft <= 60
+                    ? 'bg-red-950/90 text-red-200 border-red-400/50'
+                    : 'bg-green-950 text-green-200 border-green-500/30'
+                }`}
+              >
+                <Clock size={14} className={secondsLeft <= 60 ? 'text-red-400 animate-pulse' : 'text-green-400'} />
+                <span>Held for</span>
+                <span className="font-mono font-bold text-green-300">{fmtCountdown(secondsLeft)}</span>
+              </div>
+            )}
           </div>
 
           {quoteError && (
@@ -854,12 +923,33 @@ export default function Booking() {
 
           {quote && (
             <div className="bg-green-950 border border-green-500/25 rounded-xl p-4 text-sm space-y-2">
-              <div className="flex justify-between gap-3">
-                <span>
-                  Court · {quote.hours} hr × {money(court.hourly_rate)}
-                </span>
-                <span>{money(quote.court_amount)}</span>
-              </div>
+              {quote.peak_hours > 0 ? (
+                <>
+                  {quote.regular_hours > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <span>
+                        Court (Regular) · {quote.regular_hours} hr × {money(court.hourly_rate)}
+                      </span>
+                      <span>{money(quote.regular_amount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-3 text-amber-200">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Flame size={13} className="text-amber-300" />
+                      Court (Peak) · {quote.peak_hours} hr × {money(court.peak_hourly_rate)}
+                    </span>
+                    <span>{money(quote.peak_amount)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between gap-3">
+                  <span>
+                    Court · {quote.hours} hr × {money(court.hourly_rate)}
+                  </span>
+                  <span>{money(quote.court_amount)}</span>
+                </div>
+              )}
+
               {quote.rentals.map((r) => (
                 <div key={r.item_id} className="flex justify-between gap-3">
                   <span>
@@ -896,7 +986,7 @@ export default function Booking() {
                 <span>
                   <span className="font-mono font-semibold">{promoCode}</span> applied
                 </span>
-                <button onClick={removePromo} className="text-red-300 hover:underline">
+                <button onClick={removePromo} className="text-red-300 hover:underline cursor-pointer">
                   Remove
                 </button>
               </div>
@@ -933,7 +1023,7 @@ export default function Booking() {
                     key={m.key}
                     type="button"
                     onClick={() => setMethod(m.key)}
-                    className={`rounded-xl py-3 font-semibold border transition ${
+                    className={`rounded-xl py-3 font-semibold border transition-colors cursor-pointer ${
                       method === m.key
                         ? 'bg-green-500 text-green-950 border-green-500'
                         : 'bg-green-950 border-green-500/30 hover:border-green-400'
@@ -981,7 +1071,7 @@ export default function Booking() {
                           <button
                             type="button"
                             onClick={copyNumber}
-                            className="text-xs rounded-lg border border-green-500/40 px-2.5 py-0.5 text-green-100 hover:bg-green-800"
+                            className="text-xs rounded-lg border border-green-500/40 px-2.5 py-0.5 text-green-100 hover:bg-green-800 cursor-pointer"
                           >
                             {copied ? 'Copied!' : 'Copy'}
                           </button>
@@ -1032,15 +1122,66 @@ export default function Booking() {
             )}
           </div>
 
+          {/* Strict No-Refund & Rescheduling Policy Notice */}
+          <div className="bg-amber-950/80 border-2 border-amber-400/50 rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="h-9 w-9 rounded-xl bg-amber-400/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                <ShieldAlert size={19} />
+              </div>
+              <div className="space-y-1.5 text-xs sm:text-sm text-amber-100 leading-relaxed">
+                <p className="font-bold uppercase tracking-wider text-amber-300 text-xs flex items-center gap-1.5">
+                  <AlertTriangle size={13} />
+                  Strict No-Refund & Rescheduling Policy
+                </p>
+                <p>
+                  Please be advised that <strong className="text-white">all payments are strictly non-refundable</strong> once submitted, regardless of when a booking is cancelled.
+                </p>
+                <p>
+                  {maxResched > 0 ? (
+                    <>
+                      Approved bookings may be rescheduled up to{' '}
+                      <strong className="text-white">{maxResched} time{maxResched > 1 ? 's' : ''}</strong>, provided the request is submitted at least{' '}
+                      <strong className="text-white">{deadlineHrs} hour{deadlineHrs !== 1 ? 's' : ''}</strong> before the scheduled play time
+                      {afterApprovalHrs > 0
+                        ? ` and within ${afterApprovalHrs} hour${afterApprovalHrs !== 1 ? 's' : ''} after booking approval`
+                        : ''}
+                      . All rescheduling requests are subject to <strong className="text-white">admin approval and court availability</strong> (same duration & rate). Requests beyond the allowed deadline will not be accepted.
+                    </>
+                  ) : (
+                    <>
+                      Rescheduling is currently <strong className="text-white">disabled</strong> by the club administration. Please double-check your date and time before confirming.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-3 pt-3 border-t border-amber-400/25 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={policyAccepted}
+                onChange={(e) => setPolicyAccepted(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded accent-amber-400 cursor-pointer shrink-0"
+              />
+              <span className="text-xs sm:text-sm font-semibold text-white">
+                I have read and agree to the Strict No-Refund and Rescheduling Policy.
+              </span>
+            </label>
+          </div>
+
           {submitError && (
             <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-sm p-3 rounded-xl">
               {submitError}
             </p>
           )}
 
-          <div className="flex justify-between">
+          <div className="flex justify-between pt-2 border-t border-green-500/20">
             <button onClick={() => setStep(2)} className={ghostBtn}>Back</button>
-            <button disabled={!quote || !method || submitting} onClick={submit} className={primaryBtn}>
+            <button
+              disabled={!quote || !method || !policyAccepted || submitting}
+              onClick={submit}
+              className={primaryBtn}
+            >
               {submitting ? 'Submitting...' : 'Submit booking'}
             </button>
           </div>

@@ -5,9 +5,11 @@ import {
   getAvailability, getRentals, quoteBooking, createBooking, lockSlot, releaseLock,
 } from '../controllers/bookingController.js'
 import {
-  listAllBookings, getBookingDetail, updateBookingStatus,
+  listAllBookings, getBookingDetail, updateBookingStatus, reviewReschedule,
 } from '../controllers/bookingAdminController.js'
-import { listMine, cancelMine } from '../controllers/bookingCustomerController.js'
+import {
+  listMine, cancelMine, requestReschedule,
+} from '../controllers/bookingCustomerController.js'
 
 const requireCustomer = (req, res, next) =>
   req.user.role === 'customer'
@@ -26,10 +28,12 @@ router.delete('/lock/:id', requireCustomer, releaseLock)
 router.post('/', requireCustomer, uploadReceipt.single('receipt'), createBooking)
 router.get('/mine', requireCustomer, listMine)
 router.patch('/:id/cancel', requireCustomer, cancelMine)
+router.post('/:id/reschedule', requireCustomer, requestReschedule)
 
 // admin
 router.get('/admin', requireAdmin, listAllBookings)
 router.get('/admin/:id', requireAdmin, getBookingDetail)
 router.patch('/admin/:id/status', requireAdmin, updateBookingStatus)
+router.patch('/admin/reschedules/:reqId', requireAdmin, reviewReschedule)
 
 export default router

@@ -8,7 +8,6 @@ import Avatar from './Avatar'
 import { useAuth } from '../context/AuthContext'
 import LogoutButton from './LogoutButton'
 
-
 const links = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/admin/courts', label: 'Courts', icon: LayoutGrid },
@@ -26,23 +25,26 @@ const links = [
 
 export default function AdminLayout() {
   const { user } = useAuth()
-  const [open, setOpen] = useState(true)          // laptop: malapad / manipis
-  const [mobileOpen, setMobileOpen] = useState(false) // phone: lumalabas / nawawala
+  const [open, setOpen] = useState(true)
+  const [mobileOpen, setMobileOpen] = useState(false)
 
   const toggle = () =>
     window.innerWidth >= 1024 ? setOpen((o) => !o) : setMobileOpen(false)
 
-  // itatago ang text kapag manipis ang sidebar (laptop lang)
   const hideWhenCollapsed = open ? '' : 'lg:hidden'
 
   return (
-    <div
-      className="min-h-dvh bg-[#B8C49A] bg-cover bg-center bg-fixed text-green-950"
-      style={{
-        backgroundImage:
-          "linear-gradient(rgba(184, 196, 154, 0.90), rgba(8, 37, 3, 0.72)), url('/background.png')",
-      }}
-    >
+    <div className="relative min-h-dvh bg-[#B8C49A] text-green-950">
+      {/* Oversized fixed background layer to prevent mobile address-bar jump and white overscroll */}
+      <div
+        aria-hidden="true"
+        className="fixed -inset-10 z-0 pointer-events-none bg-cover bg-center will-change-transform"
+        style={{
+          backgroundImage:
+            "linear-gradient(rgba(184, 196, 154, 0.90), rgba(8, 37, 3, 0.72)), url('/background.png')",
+        }}
+      />
+
       {/* dark overlay (phone/tablet) */}
       {mobileOpen && (
         <div
@@ -58,7 +60,6 @@ export default function AdminLayout() {
                     ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
                     ${open ? 'lg:w-64' : 'lg:w-20'}`}
       >
-        {/* logo + toggle (nasa loob) */}
         <div
           className={`flex items-center justify-between px-4 py-4 ${
             open ? '' : 'lg:justify-center lg:px-0'
@@ -110,7 +111,6 @@ export default function AdminLayout() {
             ))}
         </nav>
 
-        {/* account (nasa baba) */}
         <div
           className={`border-t border-green-800 p-3 flex items-center gap-3 ${
             open ? '' : 'lg:flex-col'
@@ -129,11 +129,10 @@ export default function AdminLayout() {
 
       {/* content */}
       <div
-        className={`min-w-0 transition-[margin] duration-300 ${
+        className={`relative z-10 min-w-0 transition-[margin] duration-300 ${
           open ? 'lg:ml-64' : 'lg:ml-20'
         }`}
       >
-        {/* maliit na top bar (phone/tablet lang) */}
         <header className="lg:hidden sticky top-0 z-20 flex items-center gap-3 bg-green-950 text-white px-4 py-3">
           <button
             onClick={() => setMobileOpen(true)}

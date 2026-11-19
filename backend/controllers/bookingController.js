@@ -36,6 +36,66 @@ const genReference = () =>
     .toUpperCase()
     .padEnd(5, '0')}`
 
+/* ---------- peak hour pricing helper ---------- */
+const getHourRateInfo = (court, dow, startMin) => {
+  const regularRate = Number(court.hourly_rate)
+  const peakRate =
+    court.peak_hourly_rate !== null && court.peak_hourly_rate !== undefined
+      ? Number(court.peak_hourly_rate)
+      : null
+
+  if (peakRate === null || !court.peak_start_time || !court.peak_end_time) {
+    return { rate: regularRate, is_peak: false }
+  }
+
+  const days = String(court.peak_days || '0,1,2,3,4,5,6')
+    .split(',')
+    .map((x) => Number(x.trim()))
+  if (!days.includes(dow)) {
+    return { rate: regularRate, is_peak: false }
+  }
+
+  const pStart = toMin(String(court.peak_start_time).slice(0, 5))
+  const pEnd = endMin(String(court.peak_end_time).slice(0, 5))
+  const isPeak = startMin >= pStart && startMin + 60 <= pEnd
+
+  return {
+    rate: isPeak ? peakRate : regularRate,
+    is_peak: isPeak,
+  }
+}
+
+const calcCourtCostForRanges = (court, date, ranges) => {
+  const dow = new Date(`${date}T00:00:00`).getDay()
+  let regularHours = 0
+  let peakHours = 0
+  let regularAmount = 0
+  let peakAmount = 0
+
+  for (const r of ranges) {
+    const startM = toMin(r.start)
+    const endM = endMin(r.end)
+    for (let m = startM; m < endM; m += 60) {
+      const info = getHourRateInfo(court, dow, m)
+      if (info.is_peak) {
+        peakHours += 1
+        peakAmount = round(peakAmount + info.rate)
+      } else {
+        regularHours += 1
+        regularAmount = round(regularAmount + info.rate)
+      }
+    }
+  }
+
+  return {
+    regular_hours: regularHours,
+    peak_hours: peakHours,
+    regular_amount: regularAmount,
+    peak_amount: peakAmount,
+    court_amount: round(regularAmount + peakAmount),
+  }
+}
+
 /* ---------- cleanup ng mga expired 10-min locks ---------- */
 const purgeExpiredLocks = async (db) => {
   await db.query(`DELETE FROM bookings WHERE status = 'locked' AND locked_until <= NOW()`)
@@ -81,7 +141,8 @@ const getHoursUsed = async (db, userId, date, excludeLockIds = []) => {
 }
 
 /* ---------- mga bakanteng oras ---------- */
-const getSlots = async (db, courtId, date, excludeLockIds = []) => {
+const getSlots = async (db, court, date, excludeLockIds = []) => {
+  const courtId = court.id
   const dow = new Date(`${date}T00:00:00`).getDay() // 0 = Sunday
 
   const [sched] = await db.query(
@@ -130,11 +191,14 @@ const getSlots = async (db, courtId, date, excludeLockIds = []) => {
   for (let m = openM; m + 60 <= closeM; m += 60) {
     const hit = busy.find(({ s, e }) => s < m + 60 && e > m)
     const passed = isToday && m <= nowM
+    const rateInfo = getHourRateInfo(court, dow, m)
     slots.push({
       start: toTime(m),
       end: toTime(m + 60),
       available: !hit && !passed,
       locked: hit?.reason === 'locked',
+      rate: rateInfo.rate,
+      is_peak: rateInfo.is_peak,
     })
   }
   return { open: true, slots }
@@ -215,7 +279,7 @@ const parseRanges = (body) => {
   if (!ranges.length) throw new HttpError(400, 'Choose at least one valid time slot')
 
   for (const r of ranges) {
-    if (!TIME.test(r.start) || !TIME.test(r.end) || toMin(r.start) >= toMin(r.end)) {
+    if (!TIME.test(r.start) || !TIME.test(r.end) || toMin(r.start) >= endMin(r.end)) {
       throw new HttpError(400, 'Choose a valid time')
     }
   }
@@ -225,10 +289,10 @@ const parseRanges = (body) => {
   for (let i = 1; i < sorted.length; i++) {
     const prev = merged[merged.length - 1]
     const cur = sorted[i]
-    if (toMin(cur.start) < toMin(prev.end)) {
+    if (toMin(cur.start) < endMin(prev.end)) {
       throw new HttpError(400, 'Selected time slots cannot overlap')
     }
-    if (toMin(cur.start) === toMin(prev.end)) {
+    if (toMin(cur.start) === endMin(prev.end)) {
       prev.end = cur.end
     } else {
       merged.push({ ...cur })
@@ -275,14 +339,14 @@ const parseInput = (body) => {
 }
 
 /* ---------- tama ba ang lahat ng oras na pinili? ---------- */
-const assertRanges = async (db, courtId, { date, ranges }, maxHours, excludeLockIds = []) => {
-  const { open, slots } = await getSlots(db, courtId, date, excludeLockIds)
+const assertRanges = async (db, court, { date, ranges }, maxHours, excludeLockIds = []) => {
+  const { open, slots } = await getSlots(db, court, date, excludeLockIds)
   if (!open) throw new HttpError(409, 'The court is closed on this date')
 
   let totalHours = 0
   for (const r of ranges) {
     const startM = toMin(r.start)
-    const endM = toMin(r.end)
+    const endM = endMin(r.end)
     const h = (endM - startM) / 60
     if (!Number.isInteger(h) || h < 1) {
       throw new HttpError(400, 'Booking slots must be in whole hours')
@@ -310,7 +374,8 @@ const assertRanges = async (db, courtId, { date, ranges }, maxHours, excludeLock
 
 /* ---------- presyo ---------- */
 const buildQuote = async (db, court, input, totalHours) => {
-  const courtAmount = round(Number(court.hourly_rate) * totalHours)
+  const breakdown = calcCourtCostForRanges(court, input.date, input.ranges)
+  const courtAmount = breakdown.court_amount
 
   const options = await getRentalOptionsForRanges(db, input.date, input.ranges)
   const lines = input.rentals.map(({ item_id, quantity }) => {
@@ -351,6 +416,10 @@ const buildQuote = async (db, court, input, totalHours) => {
 
   return {
     hours: totalHours,
+    regular_hours: breakdown.regular_hours,
+    peak_hours: breakdown.peak_hours,
+    regular_amount: breakdown.regular_amount,
+    peak_amount: breakdown.peak_amount,
     court_amount: courtAmount,
     rentals: lines,
     subtotal,
@@ -378,7 +447,7 @@ const prepare = async (db, input, userId, lock = false, excludeLockIds = []) => 
   }
 
   const rules = await getRules(db)
-  const totalHours = await assertRanges(db, court.id, input, rules.maxPerBooking, excludeLockIds)
+  const totalHours = await assertRanges(db, court, input, rules.maxPerBooking, excludeLockIds)
 
   if (rules.maxPerDay > 0) {
     const used = await getHoursUsed(db, userId, input.date, excludeLockIds)
@@ -408,13 +477,14 @@ export const getAvailability = async (req, res) => {
   }
   if (date < todayStr()) throw new HttpError(400, 'You cannot book a past date')
 
-  const [courts] = await pool.query('SELECT id, status FROM courts WHERE id = ?', [courtId])
-  if (!courts.length) throw new HttpError(404, 'Court not found')
+  const [courts] = await pool.query('SELECT * FROM courts WHERE id = ?', [courtId])
+  const court = courts[0]
+  if (!court) throw new HttpError(404, 'Court not found')
 
   const rules = await getRules(pool)
   let maxHours = rules.maxPerBooking
 
-  if (courts[0].status !== 'available') {
+  if (court.status !== 'available') {
     return res.json({
       open: false,
       reason: 'This court is not available for booking',
@@ -437,7 +507,7 @@ export const getAvailability = async (req, res) => {
     maxHours = Math.min(maxHours, remaining)
   }
 
-  const result = await getSlots(pool, courtId, date, excludeLockIds)
+  const result = await getSlots(pool, court, date, excludeLockIds)
   res.json({
     ...result,
     reason: result.open ? '' : 'The court is closed on this date',
@@ -485,8 +555,7 @@ export const lockSlot = async (req, res) => {
 
     const lockIds = []
     for (const rng of input.ranges) {
-      const rngHours = (toMin(rng.end) - toMin(rng.start)) / 60
-      const rngCourtAmt = round(Number(court.hourly_rate) * rngHours)
+      const rngCourtAmt = calcCourtCostForRanges(court, input.date, [rng]).court_amount
 
       for (let attempt = 0; attempt < 5; attempt++) {
         const ref = genReference()
@@ -557,6 +626,9 @@ export const createBooking = async (req, res) => {
     if (!['gcash', 'cash'].includes(method)) {
       throw new HttpError(400, 'Choose a payment method')
     }
+    if (req.body.policy_accepted !== 'true' && req.body.policy_accepted !== true) {
+      throw new HttpError(400, 'Please read and agree to the No-Refund and Rescheduling Policy')
+    }
     if (method === 'cash' && !(await getRules(pool)).cashEnabled) {
       throw new HttpError(400, 'Cash payments are not accepted. Please pay through GCash.')
     }
@@ -602,8 +674,7 @@ export const createBooking = async (req, res) => {
 
     for (let idx = 0; idx < input.ranges.length; idx++) {
       const rng = input.ranges[idx]
-      const rngHours = (toMin(rng.end) - toMin(rng.start)) / 60
-      const rngCourtAmt = round(Number(court.hourly_rate) * rngHours)
+      const rngCourtAmt = calcCourtCostForRanges(court, input.date, [rng]).court_amount
 
       const isFirst = idx === 0
       const rowTotal = isFirst
@@ -624,7 +695,7 @@ export const createBooking = async (req, res) => {
            SET promo_id = ?, booking_date = ?, start_time = ?, end_time = ?,
                total_amount = ?, discount_amount = ?, payment_method = ?,
                payment_receipt = ?, payment_status = ?, status = 'pending',
-               locked_until = NULL, created_at = NOW()
+               policy_accepted_at = NOW(), locked_until = NULL, created_at = NOW()
            WHERE id = ?`,
           [
             rowPromoId, input.date, rng.start, toDbTime(rng.end),
@@ -638,8 +709,9 @@ export const createBooking = async (req, res) => {
             const [result] = await conn.query(
               `INSERT INTO bookings
                  (reference_no, user_id, court_id, promo_id, booking_date, start_time, end_time,
-                  total_amount, discount_amount, payment_method, payment_receipt, payment_status, status)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+                  total_amount, discount_amount, payment_method, payment_receipt, payment_status,
+                  status, policy_accepted_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
               [
                 reference, req.user.id, input.courtId, rowPromoId,
                 input.date, rng.start, toDbTime(rng.end),

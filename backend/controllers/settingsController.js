@@ -76,13 +76,25 @@ export const savePaymentSettings = async (req, res) => {
   res.json({ message: 'Payment settings saved' })
 }
 
-/* ================= BOOKING RULES ================= */
+/* ================= BOOKING & POLICY RULES ================= */
 
 const readRules = async () => {
-  const m = await readMap(['max_hours_per_booking', 'max_hours_per_day'])
+  const m = await readMap([
+    'max_hours_per_booking',
+    'max_hours_per_day',
+    'reschedule_deadline_hours',
+    'reschedule_after_approval_hours',
+    'max_reschedules_per_booking',
+  ])
   return {
     max_hours_per_booking: parseInt(m.max_hours_per_booking, 10) || 4,
     max_hours_per_day: parseInt(m.max_hours_per_day, 10) || 0,
+    reschedule_deadline_hours:
+      m.reschedule_deadline_hours !== '' ? Math.max(0, parseInt(m.reschedule_deadline_hours, 10) || 0) : 24,
+    reschedule_after_approval_hours:
+      m.reschedule_after_approval_hours !== '' ? Math.max(0, parseInt(m.reschedule_after_approval_hours, 10) || 0) : 0,
+    max_reschedules_per_booking:
+      m.max_reschedules_per_booking !== '' ? Math.max(0, parseInt(m.max_reschedules_per_booking, 10) || 0) : 1,
   }
 }
 
@@ -91,8 +103,28 @@ export const getBookingRules = async (req, res) => {
 }
 
 export const saveBookingRules = async (req, res) => {
-  const perBooking = Number(req.body.max_hours_per_booking)
-  const perDay = Number(req.body.max_hours_per_day)
+  const before = await readRules()
+
+  const perBooking =
+    req.body.max_hours_per_booking !== undefined
+      ? Number(req.body.max_hours_per_booking)
+      : before.max_hours_per_booking
+  const perDay =
+    req.body.max_hours_per_day !== undefined
+      ? Number(req.body.max_hours_per_day)
+      : before.max_hours_per_day
+  const deadlineHrs =
+    req.body.reschedule_deadline_hours !== undefined
+      ? Number(req.body.reschedule_deadline_hours)
+      : before.reschedule_deadline_hours
+  const afterApprovalHrs =
+    req.body.reschedule_after_approval_hours !== undefined
+      ? Number(req.body.reschedule_after_approval_hours)
+      : before.reschedule_after_approval_hours
+  const maxReschedules =
+    req.body.max_reschedules_per_booking !== undefined
+      ? Number(req.body.max_reschedules_per_booking)
+      : before.max_reschedules_per_booking
 
   if (!Number.isInteger(perBooking) || perBooking < 1 || perBooking > 12) {
     return res.status(400).json({ message: 'Max hours per booking must be a whole number from 1 to 12' })
@@ -103,26 +135,40 @@ export const saveBookingRules = async (req, res) => {
   if (perDay > 0 && perDay < perBooking) {
     return res.status(400).json({ message: 'The daily limit cannot be lower than the max hours per booking' })
   }
-
-  const before = await readRules()
+  if (!Number.isInteger(deadlineHrs) || deadlineHrs < 0 || deadlineHrs > 720) {
+    return res.status(400).json({ message: 'Reschedule deadline must be 0 to 720 hours before play' })
+  }
+  if (!Number.isInteger(afterApprovalHrs) || afterApprovalHrs < 0 || afterApprovalHrs > 720) {
+    return res.status(400).json({ message: 'Post-approval reschedule window must be 0 to 720 hours (0 = no limit)' })
+  }
+  if (!Number.isInteger(maxReschedules) || maxReschedules < 0 || maxReschedules > 10) {
+    return res.status(400).json({ message: 'Max reschedules per booking must be 0 to 10' })
+  }
 
   await upsert([
     ['max_hours_per_booking', String(perBooking)],
     ['max_hours_per_day', String(perDay)],
+    ['reschedule_deadline_hours', String(deadlineHrs)],
+    ['reschedule_after_approval_hours', String(afterApprovalHrs)],
+    ['max_reschedules_per_booking', String(maxReschedules)],
   ])
 
-  const { previous, next, changed } = diff(
-    before,
-    { max_hours_per_booking: perBooking, max_hours_per_day: perDay },
-    ['max_hours_per_booking', 'max_hours_per_day']
-  )
+  const nextObj = {
+    max_hours_per_booking: perBooking,
+    max_hours_per_day: perDay,
+    reschedule_deadline_hours: deadlineHrs,
+    reschedule_after_approval_hours: afterApprovalHrs,
+    max_reschedules_per_booking: maxReschedules,
+  }
+
+  const { previous, next, changed } = diff(before, nextObj, Object.keys(nextObj))
   if (changed) {
     await logAction(
       req.user.id,
-      'Booking rules updated',
-      `Max ${perBooking} hr per booking, ${perDay ? `${perDay} hr per customer per day` : 'no daily limit'}`,
+      'Booking & policy rules updated',
+      `Updated booking/reschedule rules (deadline: ${deadlineHrs}h before play, max reschedules: ${maxReschedules})`,
       { previous, next }
     )
   }
-  res.json({ message: 'Booking rules saved' })
+  res.json({ message: 'Policy & booking rules saved' })
 }

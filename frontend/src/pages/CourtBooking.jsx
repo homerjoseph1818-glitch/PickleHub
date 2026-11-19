@@ -1,12 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Search, SlidersHorizontal, ArrowUpRight } from 'lucide-react'
+import { Search, SlidersHorizontal, ArrowUpRight, Flame } from 'lucide-react'
 import api from '../services/api'
 
 const STATUS = {
   available: { label: 'Available', cls: 'bg-green-500 text-green-950 shadow-sm' },
   unavailable: { label: 'Unavailable', cls: 'bg-red-500 text-white shadow-sm' },
   maintenance: { label: 'Under Maintenance', cls: 'bg-yellow-400 text-green-950 shadow-sm' },
+}
+
+const fmt12 = (t) => {
+  if (!t) return ''
+  const h = Number(t.slice(0, 2)) % 24
+  return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
 
 export default function CourtBooking() {
@@ -94,10 +100,11 @@ export default function CourtBooking() {
         </div>
       )}
 
-      {/* Courts Grid (Full-Bleed Image + Thin Green Borders + Larger Text) */}
+      {/* Courts Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map((c) => {
           const st = STATUS[c.status] || STATUS.available
+          const hasPeak = c.peak_hourly_rate !== null && c.peak_hourly_rate !== undefined
           const amenityTags = c.amenities
             ? c.amenities.split(',').map((item) => item.trim()).filter(Boolean)
             : []
@@ -160,8 +167,17 @@ export default function CourtBooking() {
                   </div>
                 )}
 
+                {hasPeak && (
+                  <div className="mt-4 inline-flex items-center gap-1.5 self-start bg-amber-400/15 border border-amber-400/35 text-amber-200 rounded-xl px-3 py-1.5 text-xs font-medium">
+                    <Flame size={13} className="text-amber-300 shrink-0" />
+                    <span>
+                      Peak: <strong className="text-amber-300">₱{Number(c.peak_hourly_rate).toFixed(2)}/hr</strong> ({fmt12(c.peak_start_time)} – {fmt12(c.peak_end_time)})
+                    </span>
+                  </div>
+                )}
+
                 {/* Bottom Price & Action Bar */}
-                <div className="mt-auto pt-5 mt-6 border-t border-green-500/25 flex items-center justify-between gap-4">
+                <div className="mt-auto pt-5 border-t border-green-500/25 flex items-center justify-between gap-4">
                   <div>
                     <span className="text-xl sm:text-2xl font-bold text-white">
                       ₱{Number(c.hourly_rate).toFixed(2)}
