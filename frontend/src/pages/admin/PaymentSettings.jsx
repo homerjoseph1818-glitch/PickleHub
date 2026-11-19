@@ -108,10 +108,10 @@ export default function PaymentSettings() {
             </span>
           )}
         </div>
-        <p className="text-gray-600 text-sm">Choose how customers can pay for their bookings</p>
+        <p className="text-gray-900 text-sm">Choose how customers can pay for their bookings</p>
       </div>
 
-      {loading && <p className="text-gray-600">Loading...</p>}
+      {loading && <p className="text-gray-900">Loading...</p>}
 
       {!loading && (
         <>
@@ -138,7 +138,7 @@ export default function PaymentSettings() {
                 </span>
               ))}
             </div>
-            <p className="text-xs text-green-900/80 mt-2">
+            <p className="text-s text-gray-900 mt-2">
               Customers can choose GCash once a QR or number is saved.
             </p>
           </div>
@@ -302,32 +302,32 @@ export default function PaymentSettings() {
               </div>
 
               <div className="flex-1 flex items-center justify-center">
-                <div className="w-full max-w-xs bg-green-900 border border-green-800 rounded-2xl p-5 space-y-4 text-center">
+                <div className="w-full max-w-md bg-green-900 border border-green-800 rounded-2xl p-6 sm:p-7 space-y-5 text-center shadow-lg">
                   <div className="flex items-center justify-center gap-2">
-                    <span className="inline-block text-xs font-semibold bg-green-500 text-green-950 rounded-full px-3 py-1">
+                    <span className="inline-block text-xs font-semibold bg-green-500 text-green-950 rounded-full px-3.5 py-1">
                       GCash
                     </span>
                     {cashEnabled && (
-                      <span className="inline-block text-xs font-semibold border border-green-500 text-green-200 rounded-full px-3 py-1">
+                      <span className="inline-block text-xs font-semibold border border-green-500 text-green-200 rounded-full px-3.5 py-1">
                         Cash
                       </span>
                     )}
                   </div>
-                  <p className="text-sm text-green-100">
-                    Scan and pay exactly <span className="font-bold text-green-300">₱550.00</span>
+                  <p className="text-base text-green-100">
+                    Scan and pay exactly <span className="font-bold text-green-300">₱XXX.00</span>
                   </p>
-                  <div className="mx-auto h-48 w-48 rounded-lg bg-white overflow-hidden flex items-center justify-center">
+                  <div className="mx-auto h-72 w-72 sm:h-80 sm:w-80 rounded-xl bg-white p-2 overflow-hidden flex items-center justify-center shadow-inner">
                     {shownQr ? (
                       <img src={shownQr} alt="QR preview" className="h-full w-full object-contain" />
                     ) : (
-                      <span className="text-xs text-gray-400">No QR yet</span>
+                      <span className="text-sm text-gray-400">No QR yet</span>
                     )}
                   </div>
-                  <div className="text-sm">
-                    <p className={form.gcash_name ? 'font-semibold' : 'text-green-400/60'}>
+                  <div className="text-base space-y-0.5">
+                    <p className={form.gcash_name ? 'font-bold text-white' : 'text-green-400/60'}>
                       {form.gcash_name || 'Account name'}
                     </p>
-                    <p className={form.gcash_number ? 'text-green-200' : 'text-green-400/60'}>
+                    <p className={form.gcash_number ? 'text-green-200 font-medium' : 'text-green-400/60'}>
                       {form.gcash_number || '09XX XXX XXXX'}
                     </p>
                   </div>

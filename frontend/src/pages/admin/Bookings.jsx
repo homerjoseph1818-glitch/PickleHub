@@ -1,5 +1,20 @@
 import { useEffect, useState } from 'react'
-import { X, Search, Eye, ChevronLeft, ChevronRight } from 'lucide-react'
+import {
+  X,
+  Search,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
+  Check,
+  Copy,
+  Banknote,
+  RotateCcw,
+  SlidersHorizontal,
+  User,
+  CalendarDays,
+  Receipt,
+  CreditCard,
+} from 'lucide-react'
 import api from '../../services/api'
 import { useSearchParams } from 'react-router-dom'
 
@@ -43,14 +58,14 @@ const SORTERS = {
     a.booking_date.localeCompare(b.booking_date) || a.start_time.localeCompare(b.start_time),
 }
 
-const selectClass =
-  'h-[42px] rounded-xl px-3 text-sm bg-green-950 text-white border border-green-800/80 focus:outline-none focus:border-green-400 cursor-pointer transition'
+const controlClass =
+  'h-10 rounded-xl px-3 text-sm bg-green-950 text-white border border-green-900/20 hover:border-green-700 focus:outline-none focus:border-green-500 transition [color-scheme:dark]'
 
 function Row({ label, children }) {
   return (
     <div className="flex justify-between gap-4 text-sm">
-      <span className="text-green-300 shrink-0">{label}</span>
-      <span className="text-right min-w-0 break-words">{children}</span>
+      <span className="text-green-300/85 shrink-0">{label}</span>
+      <span className="text-right font-medium text-white min-w-0 break-words">{children}</span>
     </div>
   )
 }
@@ -59,6 +74,8 @@ export default function Bookings() {
   const [bookings, setBookings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [copiedRef, setCopiedRef] = useState('')
+  const [quickBusyId, setQuickBusyId] = useState(null)
 
   // filters & pagination
   const [params] = useSearchParams()
@@ -98,6 +115,12 @@ export default function Bookings() {
     setPage(1)
   }, [tab, search, courtFilter, payFilter, from, to, sort])
 
+  const copyRef = (ref) => {
+    navigator.clipboard.writeText(ref)
+    setCopiedRef(ref)
+    setTimeout(() => setCopiedRef(''), 1500)
+  }
+
   const fetchDetail = async (id) => {
     const { data } = await api.get(`/bookings/admin/${id}`)
     setDetail(data)
@@ -123,6 +146,19 @@ export default function Bookings() {
     setDetail(null)
     setDetailLoading(false)
     setActionMode(null)
+  }
+
+  const runQuickAction = async (b, action, confirmText) => {
+    if (!window.confirm(confirmText)) return
+    setQuickBusyId(b.id)
+    try {
+      await api.patch(`/bookings/admin/${b.id}/status`, { action, note: '' })
+      await load()
+    } catch (err) {
+      alert(err.response?.data?.message || 'Action failed')
+    } finally {
+      setQuickBusyId(null)
+    }
   }
 
   const runAction = async (action, { confirmText, needNote } = {}) => {
@@ -192,178 +228,350 @@ export default function Bookings() {
   }
 
   const btnSolid =
-    'rounded-lg bg-green-500 hover:bg-green-400 text-green-950 font-semibold px-4 py-2.5 disabled:opacity-50 transition'
+    'rounded-xl bg-green-500 hover:bg-green-400 text-green-950 font-semibold px-4 py-2.5 disabled:opacity-50 transition cursor-pointer'
   const btnDanger =
-    'rounded-lg border border-red-400/70 text-red-300 hover:bg-red-500/20 px-4 py-2.5 disabled:opacity-50 transition'
+    'rounded-xl border border-red-400/70 text-red-300 hover:bg-red-500/20 font-medium px-4 py-2.5 disabled:opacity-50 transition cursor-pointer'
 
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Booking Management</h1>
-        <p className="text-gray-600 text-sm">Review payments and approve customer bookings</p>
-      </div>
+    <div className="space-y-5">
+      {/* Header + Segmented Status Tabs */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Booking Management</h1>
+          <p className="text-green-950/75 text-sm">Review payments and approve customer bookings</p>
+        </div>
 
-      {/* status tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-1 mb-4">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-medium capitalize transition ${
-              tab === t ? 'bg-green-950 text-white' : 'bg-green-950/20 text-green-950 hover:bg-green-950/30'
-            }`}
-          >
-            {t} ({count(t)})
-          </button>
-        ))}
-      </div>
-
-      {/* filters */}
-      <div className="space-y-3 mb-5">
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="relative flex-1 min-w-[260px]">
-            <Search
-              size={16}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-green-300 pointer-events-none"
-            />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search reference, customer name or email"
-              className="h-[42px] w-full rounded-xl pl-10 pr-10 text-sm bg-green-950 text-white placeholder-green-300/60 border border-green-800/80 focus:outline-none focus:border-green-400 transition"
-            />
-            {search && (
+        <div className="flex items-center gap-1.5 overflow-x-auto bg-white/90 border border-green-300 rounded-2xl p-1.5 shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {TABS.map((t) => {
+            const c = count(t)
+            const active = tab === t
+            const hasPendingAlert = t === 'pending' && c > 0
+            return (
               <button
-                onClick={() => setSearch('')}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-green-300 hover:text-white"
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold capitalize transition cursor-pointer ${
+                  active
+                    ? 'bg-green-900 text-white shadow-sm'
+                    : 'text-green-950/75 hover:text-green-950 hover:bg-green-900/10'
+                }`}
               >
-                <X size={16} />
+                {hasPendingAlert && (
+                  <span className="h-2 w-2 rounded-full bg-yellow-400 animate-pulse" />
+                )}
+                <span>{t}</span>
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-full ${
+                    active
+                      ? 'bg-green-500 text-green-950 font-bold'
+                      : 'bg-green-950/10 text-green-950'
+                  }`}
+                >
+                  {c}
+                </span>
               </button>
-            )}
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Light Frosted Filter Bar (breaks up the dark green blocks) */}
+      <div
+  style={{ backgroundColor: 'rgba(148, 197, 143, 0.49)' }}
+  className="backdrop-blur-md border border-green-950/15 rounded-2xl p-4 shadow-sm space-y-3"
+>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+          {/* Search */}
+          <div className="sm:col-span-2 lg:col-span-4">
+            <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
+              Search
+            </span>
+            <div className="relative">
+              <Search
+                size={15}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-green-300 pointer-events-none"
+              />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Reference, customer name or email..."
+                className={`${controlClass} w-full pl-9 pr-9 placeholder-green-300/60`}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-green-300 hover:text-white cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
           </div>
 
-          <select value={courtFilter} onChange={(e) => setCourtFilter(e.target.value)} className={selectClass}>
-            <option value="all">All courts</option>
-            {courts.map(([id, name]) => (
-              <option key={id} value={String(id)}>{name}</option>
-            ))}
-          </select>
+          {/* Court */}
+          <div className="lg:col-span-2">
+            <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
+              Court
+            </span>
+            <select
+              value={courtFilter}
+              onChange={(e) => setCourtFilter(e.target.value)}
+              className={`${controlClass} w-full cursor-pointer`}
+            >
+              <option value="all">All courts</option>
+              {courts.map(([id, name]) => (
+                <option key={id} value={String(id)}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-          <select value={payFilter} onChange={(e) => setPayFilter(e.target.value)} className={selectClass}>
-            <option value="all">All payments</option>
-            <option value="pending">To verify</option>
-            <option value="verified">Paid</option>
-            <option value="unpaid">Unpaid</option>
-            <option value="rejected">Rejected</option>
-          </select>
+          {/* Payment */}
+          <div className="lg:col-span-2">
+            <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
+              Payment
+            </span>
+            <select
+              value={payFilter}
+              onChange={(e) => setPayFilter(e.target.value)}
+              className={`${controlClass} w-full cursor-pointer`}
+            >
+              <option value="all">All payments</option>
+              <option value="pending">To verify</option>
+              <option value="verified">Paid</option>
+              <option value="unpaid">Unpaid</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
 
-          <label className="text-xs text-green-950 font-medium">
-            Play date from
+          {/* Play Date From */}
+          <div className="lg:col-span-2">
+            <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
+              From date
+            </span>
             <input
               type="date"
               value={from}
               onChange={(e) => setFrom(e.target.value)}
-              className="h-[42px] rounded-xl px-3 text-sm bg-green-950 text-white border border-green-800/80 focus:outline-none focus:border-green-400 block w-full mt-1 [color-scheme:dark]"
+              className={`${controlClass} w-full`}
             />
-          </label>
-          <label className="text-xs text-green-950 font-medium">
-            Play date to
+          </div>
+
+          {/* Play Date To */}
+          <div className="lg:col-span-2">
+            <span className="block text-[11px] font-bold uppercase tracking-wider text-green-950/75 mb-1">
+              To date
+            </span>
             <input
               type="date"
               min={from}
               value={to}
               onChange={(e) => setTo(e.target.value)}
-              className="h-[42px] rounded-xl px-3 text-sm bg-green-950 text-white border border-green-800/80 focus:outline-none focus:border-green-400 block w-full mt-1 [color-scheme:dark]"
+              className={`${controlClass} w-full`}
             />
-          </label>
-
-          <select value={sort} onChange={(e) => setSort(e.target.value)} className={selectClass}>
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="play">Play date (soonest)</option>
-          </select>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3 text-sm text-gray-600">
-          <span>
-            Showing {filtered.length} of {bookings.length} booking(s)
-          </span>
-          {hasFilters && (
-            <button onClick={clearFilters} className="text-green-900 font-semibold hover:underline">
-              Clear filters
-            </button>
-          )}
+        {/* Bottom Filter Bar: Count + Sort + Clear */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-green-950/10 text-xs sm:text-sm">
+          <div className="flex items-center gap-3 text-green-950/80">
+            <span className="inline-flex items-center gap-1.5">
+              <SlidersHorizontal size={14} className="text-green-800" />
+              Showing <strong className="text-green-950">{filtered.length}</strong> of{' '}
+              <strong className="text-green-950">{bookings.length}</strong> booking(s)
+            </span>
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 text-green-900 hover:text-green-950 font-bold underline underline-offset-2 cursor-pointer"
+              >
+                <RotateCcw size={12} />
+                Reset filters
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-green-950/75">Sort by:</span>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="h-8 rounded-lg px-2.5 text-xs bg-green-950 text-white border border-green-900/20 focus:outline-none focus:border-green-500 cursor-pointer"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="play">Play date (soonest)</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      {error && <p className="bg-red-100 text-red-700 border border-red-300 p-3 rounded-lg mb-4">{error}</p>}
-      {loading && <p className="text-gray-600">Loading...</p>}
+      {error && (
+        <p className="bg-red-100 text-red-700 border border-red-300 p-3 rounded-xl text-sm">{error}</p>
+      )}
+      {loading && <p className="text-green-950 font-medium text-sm">Loading...</p>}
+
       {!loading && !error && filtered.length === 0 && (
-        <p className="text-green-800">
-          {bookings.length === 0 ? 'No bookings yet.' : 'No bookings match your filters.'}
-        </p>
+        <div className="bg-green-900 text-white border border-green-800 rounded-2xl p-10 text-center space-y-2 shadow-lg">
+          <p className="text-base font-bold text-white">
+            {bookings.length === 0 ? 'No bookings yet' : 'No bookings match your filters'}
+          </p>
+          <p className="text-xs text-green-300">
+            {bookings.length === 0
+              ? 'Customer reservations will appear here once booked.'
+              : 'Try clearing or adjusting your active filters.'}
+          </p>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="mt-2 inline-flex items-center gap-1.5 bg-green-500 hover:bg-green-400 text-green-950 font-semibold text-xs rounded-xl px-4 py-2 transition cursor-pointer"
+            >
+              <RotateCcw size={13} />
+              Reset filters
+            </button>
+          )}
+        </div>
       )}
 
       {filtered.length > 0 && (
         <div className="bg-green-900 text-white border border-green-800 rounded-2xl overflow-hidden shadow-lg">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="bg-green-950 text-green-300">
+            <table className="w-full min-w-[940px] text-left text-sm">
+              <thead className="bg-green-950 text-green-300 text-xs uppercase tracking-wider">
                 <tr>
-                  <th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">Court</th>
-                  <th className="px-4 py-3">Play date</th>
-                  <th className="px-4 py-3">Total</th>
-                  <th className="px-4 py-3">Payment</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Action</th>
+                  <th className="px-4 py-3.5">Reference</th>
+                  <th className="px-4 py-3.5">Customer</th>
+                  <th className="px-4 py-3.5">Court</th>
+                  <th className="px-4 py-3.5">Play date</th>
+                  <th className="px-4 py-3.5">Total</th>
+                  <th className="px-4 py-3.5 text-center">Payment</th>
+                  <th className="px-4 py-3.5 text-center">Status</th>
+                  <th className="px-4 py-3.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-green-800/80">
                 {paginated.map((b) => (
-                  <tr key={b.id} className="border-t border-green-800/80 align-top hover:bg-green-900/40 transition-colors">
-                    <td className="px-4 py-3">
-                      <p className="font-mono text-xs">{b.reference_no}</p>
-                      <p className="text-xs text-green-300">{fmtDateTime(b.created_at)}</p>
+                  <tr
+                    key={b.id}
+                    className="align-middle hover:bg-green-800/40 transition-colors"
+                  >
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-semibold text-green-200">
+                          {b.reference_no}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyRef(b.reference_no)}
+                          title="Copy reference"
+                          className="text-green-400/70 hover:text-green-300 transition cursor-pointer"
+                        >
+                          {copiedRef === b.reference_no ? (
+                            <Check size={12} className="text-green-400" />
+                          ) : (
+                            <Copy size={12} />
+                          )}
+                        </button>
+                      </div>
+                      <p className="text-xs text-green-300/80 mt-0.5">{fmtDateTime(b.created_at)}</p>
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="font-medium">{b.customer_name}</p>
-                      <p className="text-xs text-green-300">{b.customer_email}</p>
+
+                    <td className="px-4 py-3.5">
+                      <p className="font-semibold text-white">{b.customer_name}</p>
+                      <p className="text-xs text-green-300/80">{b.customer_email}</p>
                     </td>
-                    <td className="px-4 py-3">{b.court_name}</td>
-                    <td className="px-4 py-3">
-                      <p>{fmtDate(b.booking_date)}</p>
-                      <p className="text-xs text-green-300">
+
+                    <td className="px-4 py-3.5 font-medium">{b.court_name}</td>
+
+                    <td className="px-4 py-3.5">
+                      <p className="font-medium">{fmtDate(b.booking_date)}</p>
+                      <p className="text-xs text-green-300/80">
                         {fmt12(b.start_time)} - {fmt12(b.end_time)}
                       </p>
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="font-semibold">{money(b.total_amount)}</p>
+
+                    <td className="px-4 py-3.5">
+                      <p className="font-bold text-green-300">{money(b.total_amount)}</p>
                       {Number(b.rental_qty) > 0 && (
-                        <p className="text-xs text-green-300">+ {b.rental_qty} rental item(s)</p>
+                        <p className="text-xs text-green-300/80">+ {b.rental_qty} rental item(s)</p>
                       )}
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="text-xs uppercase text-green-300 mb-1">{b.payment_method}</p>
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${PAY_BADGE[b.payment_status]}`}>
-                        {PAY_LABEL[b.payment_status]}
-                      </span>
+
+                    <td className="px-4 py-3.5 text-center">
+                      <div className="inline-flex flex-col items-center gap-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-green-300">
+                          {b.payment_method}
+                        </span>
+                        <span
+                          className={`inline-block text-xs px-2.5 py-0.5 rounded-full font-semibold ${PAY_BADGE[b.payment_status]}`}
+                        >
+                          {PAY_LABEL[b.payment_status]}
+                        </span>
+                      </div>
                     </td>
-                    <td className="px-4 py-3">
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-semibold capitalize ${STATUS_BADGE[b.status]}`}>
+
+                    <td className="px-4 py-3.5 text-center">
+                      <span
+                        className={`inline-block text-xs px-3 py-1 rounded-full font-semibold capitalize ${STATUS_BADGE[b.status]}`}
+                      >
                         {b.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => openDetail(b)}
-                        className="inline-flex items-center gap-1.5 border border-green-500 text-green-50 hover:bg-green-300 hover:text-green-950 hover:border-green-300 rounded-lg px-3 py-1.5 transition cursor-pointer"
-                      >
-                        <Eye size={14} />
-                        View
-                      </button>
+
+                    <td className="px-4 py-3.5 text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {b.status === 'pending' && (
+                          <button
+                            type="button"
+                            disabled={quickBusyId === b.id}
+                            onClick={() =>
+                              runQuickAction(
+                                b,
+                                'approve',
+                                b.payment_method === 'gcash'
+                                  ? 'Approve this booking and confirm the GCash payment?'
+                                  : 'Approve this booking?'
+                              )
+                            }
+                            title="Quick approve"
+                            className="inline-flex items-center gap-1 bg-green-500 hover:bg-green-400 text-green-950 font-semibold rounded-lg px-2.5 py-1.5 text-xs transition disabled:opacity-50 cursor-pointer"
+                          >
+                            <Check size={14} strokeWidth={2.5} />
+                            Approve
+                          </button>
+                        )}
+
+                        {b.payment_method === 'cash' &&
+                          b.payment_status === 'unpaid' &&
+                          ['approved', 'completed'].includes(b.status) && (
+                            <button
+                              type="button"
+                              disabled={quickBusyId === b.id}
+                              onClick={() =>
+                                runQuickAction(b, 'mark_paid', 'Mark this cash payment as received?')
+                              }
+                              title="Mark cash as paid"
+                              className="inline-flex items-center gap-1 border border-yellow-400/70 text-yellow-300 hover:bg-yellow-400 hover:text-green-950 font-semibold rounded-lg px-2.5 py-1.5 text-xs transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <Banknote size={14} />
+                              Paid
+                            </button>
+                          )}
+
+                        <button
+                          onClick={() => openDetail(b)}
+                          className="inline-flex items-center gap-1.5 border border-green-500 text-green-50 hover:bg-green-300 hover:text-green-950 hover:border-green-300 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer"
+                        >
+                          <Eye size={14} />
+                          View
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -411,7 +619,7 @@ export default function Bookings() {
       {/* details modal */}
       {(detail || detailLoading) && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-green-950 border border-green-800 text-white rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-5 shadow-2xl">
+          <div className="bg-green-950 border border-green-800 text-white rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-2xl">
             {detailLoading && !detail && <p className="text-green-300">Loading...</p>}
 
             {detail && (
@@ -421,20 +629,38 @@ export default function Bookings() {
                     <p className="font-mono text-lg font-bold text-green-400">{detail.reference_no}</p>
                     <p className="text-xs text-green-300">Booked {fmtDateTime(detail.created_at)}</p>
                   </div>
-                  <span className={`text-xs px-3 py-1 rounded-full font-semibold capitalize ${STATUS_BADGE[detail.status]}`}>
-                    {detail.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`text-xs px-3 py-1 rounded-full font-semibold capitalize ${STATUS_BADGE[detail.status]}`}>
+                      {detail.status}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={closeDetail}
+                      aria-label="Close modal"
+                      className="p-1.5 rounded-lg text-green-300 hover:bg-green-900 hover:text-white transition cursor-pointer"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
                 </div>
 
-                <section className="space-y-1.5">
-                  <h3 className="font-semibold text-green-300">Customer</h3>
+                {/* Customer Card */}
+                <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                    <User size={13} />
+                    Customer
+                  </h3>
                   <Row label="Name">{detail.customer_name}</Row>
                   <Row label="Email">{detail.customer_email}</Row>
                   <Row label="Contact">{detail.customer_contact || '-'}</Row>
                 </section>
 
-                <section className="space-y-1.5 border-t border-green-800 pt-4">
-                  <h3 className="font-semibold text-green-300">Booking</h3>
+                {/* Booking Card */}
+                <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                    <CalendarDays size={13} />
+                    Booking Schedule
+                  </h3>
                   <Row label="Court">{detail.court_name}</Row>
                   <Row label="Date">{fmtDate(detail.booking_date)}</Row>
                   <Row label="Time">
@@ -443,11 +669,18 @@ export default function Bookings() {
                   </Row>
                 </section>
 
-                <section className="space-y-1.5 border-t border-green-800 pt-4">
-                  <h3 className="font-semibold text-green-300">Price</h3>
+                {/* Price Card */}
+                <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                    <Receipt size={13} />
+                    Price Breakdown
+                  </h3>
                   <Row label="Court">{money(detail.court_amount)}</Row>
                   {detail.rentals.map((r, i) => (
-                    <Row key={i} label={`${r.item_name} × ${r.quantity}${r.pricing_type === 'per_hour' ? ' (per hour)' : ''}`}>
+                    <Row
+                      key={i}
+                      label={`${r.item_name} × ${r.quantity}${r.pricing_type === 'per_hour' ? ' (per hour)' : ''}`}
+                    >
                       {money(r.amount)}
                     </Row>
                   ))}
@@ -456,47 +689,53 @@ export default function Bookings() {
                       - {money(detail.discount_amount)}
                     </Row>
                   )}
-                  <div className="flex justify-between border-t border-green-800 pt-2 text-lg font-bold text-green-300">
+                  <div className="flex justify-between border-t border-green-800 pt-2 text-base font-bold text-green-300">
                     <span>Total</span>
                     <span>{money(detail.total_amount)}</span>
                   </div>
                 </section>
 
-                <section className="space-y-2 border-t border-green-800 pt-4">
-                  <h3 className="font-semibold text-green-300">Payment</h3>
-                  <Row label="Method"><span className="uppercase">{detail.payment_method}</span></Row>
+                {/* Payment Card */}
+                <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2.5">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                    <CreditCard size={13} />
+                    Payment
+                  </h3>
+                  <Row label="Method">
+                    <span className="uppercase">{detail.payment_method}</span>
+                  </Row>
                   <Row label="Status">
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${PAY_BADGE[detail.payment_status]}`}>
+                    <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${PAY_BADGE[detail.payment_status]}`}>
                       {PAY_LABEL[detail.payment_status]}
                     </span>
                   </Row>
                   {detail.payment_receipt ? (
-                    <a href={`/uploads/${detail.payment_receipt}`} target="_blank" rel="noreferrer" className="block">
+                    <a href={`/uploads/${detail.payment_receipt}`} target="_blank" rel="noreferrer" className="block pt-1">
                       <img
                         src={`/uploads/${detail.payment_receipt}`}
                         alt="Payment screenshot"
-                        className="max-h-72 w-full object-contain rounded-lg border border-green-800 bg-green-900"
+                        className="max-h-72 w-full object-contain rounded-lg border border-green-800 bg-green-950"
                       />
-                      <span className="text-xs text-green-300">Click to open full size</span>
+                      <span className="text-xs text-green-300 inline-block mt-1">Click to open full size</span>
                     </a>
                   ) : (
                     detail.payment_method === 'cash' && (
-                      <p className="text-sm text-green-200">Pay at the venue (no screenshot).</p>
+                      <p className="text-xs text-green-200/80">Pay at the venue (no screenshot).</p>
                     )
                   )}
                 </section>
 
                 {detail.admin_note && (
-                  <section className="border-t border-green-800 pt-4">
-                    <h3 className="font-semibold text-green-300 mb-1">Note</h3>
-                    <p className="text-sm">{detail.admin_note}</p>
+                  <section className="bg-yellow-400/10 border border-yellow-400/30 rounded-xl p-3.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-yellow-300 mb-1">Admin Note</h3>
+                    <p className="text-sm text-yellow-100">{detail.admin_note}</p>
                   </section>
                 )}
 
                 {/* actions */}
-                <section className="border-t border-green-800 pt-4 space-y-3">
+                <section className="pt-1 space-y-3">
                   {actionError && (
-                    <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-sm p-2 rounded-lg">
+                    <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-sm p-2.5 rounded-xl">
                       {actionError}
                     </p>
                   )}
@@ -514,7 +753,7 @@ export default function Bookings() {
                               ? 'e.g. Payment screenshot is unclear'
                               : 'e.g. Court needs emergency repair'
                           }
-                          className="mt-1 w-full rounded-lg p-2.5 text-base bg-green-900 text-white placeholder-green-300 border border-green-700 focus:outline-none focus:border-green-400"
+                          className="mt-1 w-full rounded-xl p-2.5 text-base bg-green-900 text-white placeholder-green-300 border border-green-700 focus:outline-none focus:border-green-400"
                         />
                       </label>
                       <div className="flex gap-2">
@@ -524,14 +763,14 @@ export default function Bookings() {
                             setNote('')
                             setActionError('')
                           }}
-                          className="flex-1 rounded-lg border border-green-700 text-green-100 hover:bg-green-900 py-2.5 transition"
+                          className="flex-1 rounded-xl border border-green-700 text-green-100 hover:bg-green-900 py-2.5 transition cursor-pointer"
                         >
                           Back
                         </button>
                         <button
                           disabled={actionBusy}
                           onClick={() => runAction(actionMode, { needNote: true })}
-                          className="flex-1 rounded-lg bg-red-500 hover:bg-red-600 text-white font-semibold py-2.5 disabled:opacity-50 transition"
+                          className="flex-1 rounded-xl bg-red-500 hover:bg-red-600 text-white font-semibold py-2.5 disabled:opacity-50 transition cursor-pointer"
                         >
                           {actionMode === 'reject' ? 'Reject booking' : 'Cancel booking'}
                         </button>
@@ -594,7 +833,7 @@ export default function Bookings() {
                             onClick={() =>
                               runAction('mark_paid', { confirmText: 'Mark this cash payment as received?' })
                             }
-                            className="w-full border border-green-500 text-green-50 hover:bg-green-800 rounded-lg px-4 py-2.5 transition disabled:opacity-50"
+                            className="w-full border border-green-500 text-green-50 hover:bg-green-800 rounded-xl px-4 py-2.5 transition disabled:opacity-50 cursor-pointer"
                           >
                             Mark as paid (cash received)
                           </button>
@@ -609,7 +848,7 @@ export default function Bookings() {
 
                 <button
                   onClick={closeDetail}
-                  className="w-full border border-green-700 text-green-100 hover:bg-green-900 rounded-lg py-2.5 transition"
+                  className="w-full border border-green-700 text-green-100 hover:bg-green-900 rounded-xl py-2.5 transition cursor-pointer"
                 >
                   Close
                 </button>

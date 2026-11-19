@@ -1,9 +1,26 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ArrowUpRight, Calendar, CalendarX, ChevronLeft, ChevronRight, Clock,
-  CreditCard, Download, ExternalLink, Hash, Info, MapPin, Search,
-  SlidersHorizontal, X,
+  ArrowUpRight,
+  Calendar,
+  CalendarX,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Clock,
+  Copy,
+  CreditCard,
+  Download,
+  ExternalLink,
+  Hash,
+  Info,
+  MapPin,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react'
 import api from '../services/api'
 import { downloadBookingReceipt } from '../utils/downloadReceipt'
@@ -30,10 +47,19 @@ const MODES = {
 const STATUS_BADGE = {
   pending: 'bg-yellow-400 text-green-950 shadow-sm',
   approved: 'bg-green-500 text-green-950 shadow-sm',
-  ongoing: 'bg-sky-300 text-green-950 shadow-sm',
+  ongoing: 'bg-sky-400 text-green-950 shadow-sm',
   completed: 'bg-green-300 text-green-950 shadow-sm',
   rejected: 'bg-red-500 text-white shadow-sm',
   cancelled: 'bg-stone-300 text-green-950 shadow-sm',
+}
+
+const CARD_ACCENT = {
+  pending: 'border-l-4 border-l-yellow-400',
+  approved: 'border-l-4 border-l-green-400',
+  ongoing: 'border-l-4 border-l-sky-400',
+  completed: 'border-l-4 border-l-emerald-300',
+  rejected: 'border-l-4 border-l-red-500',
+  cancelled: 'border-l-4 border-l-stone-400',
 }
 
 const PAY_LABEL = { unpaid: 'Unpaid', pending: 'Verifying', verified: 'Paid', rejected: 'Not accepted' }
@@ -104,6 +130,7 @@ export default function MyBookings({ mode = 'active' }) {
   const [page, setPage] = useState(1)
   const [openId, setOpenId] = useState(null)
   const [busyId, setBusyId] = useState(null)
+  const [copiedRef, setCopiedRef] = useState('')
 
   const load = async () => {
     try {
@@ -133,6 +160,12 @@ export default function MyBookings({ mode = 'active' }) {
   useEffect(() => {
     setPage(1)
   }, [tab, search, sort])
+
+  const copyRef = (ref) => {
+    navigator.clipboard.writeText(ref)
+    setCopiedRef(ref)
+    setTimeout(() => setCopiedRef(''), 1500)
+  }
 
   const cancel = async (b) => {
     if (!window.confirm(`Cancel booking ${b.reference_no}?`)) return
@@ -169,6 +202,15 @@ export default function MyBookings({ mode = 'active' }) {
   const safePage = Math.min(page, totalPages)
   const paginated = shown.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
+  const hasFilters = tab !== 'all' || q || sort !== 'newest'
+
+  const resetFilters = () => {
+    setTab('all')
+    setSearch('')
+    setSort('newest')
+    setPage(1)
+  }
+
   const goToPage = (nextPage) => {
     setPage(nextPage)
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -181,55 +223,73 @@ export default function MyBookings({ mode = 'active' }) {
     : ''
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <div className="mb-6">
-        <p className="text-xs font-bold uppercase tracking-widest text-green-950/75 mb-1">
-          {cfg.eyebrow}
-        </p>
-        <h1 className="text-3xl sm:text-4xl font-bold text-green-950 tracking-tight">
-          {cfg.title}
-        </h1>
-        <p className="text-green-950/80 text-base mt-1">{cfg.subtitle}</p>
-      </div>
+    <div className="max-w-6xl mx-auto space-y-5">
+      {/* Unified Header + Segmented Status Tabs */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-widest text-green-950/75 mb-1">
+            {cfg.eyebrow}
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-bold text-green-950 tracking-tight">
+            {cfg.title}
+          </h1>
+          <p className="text-green-950/80 text-sm sm:text-base mt-1">{cfg.subtitle}</p>
+        </div>
 
-      {/* Filter Tabs & Search/Sort Toolbar */}
-      <div className="space-y-3 mb-6">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto self-start lg:self-auto bg-white/90 border border-green-300 rounded-2xl p-1.5 shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {tabs.map((t) => {
+            const c = count(t)
             const active = tab === t
             return (
               <button
                 key={t}
+                type="button"
                 onClick={() => setTab(t)}
-                className={`rounded-full px-4 py-2 text-sm font-semibold capitalize border transition shadow-sm ${
+                className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold capitalize transition cursor-pointer ${
                   active
-                    ? 'bg-green-900 text-white border-green-500/40'
-                    : 'bg-green-900/15 text-green-950 border-green-950/15 hover:bg-green-900/25'
+                    ? 'bg-green-900 text-white shadow-sm'
+                    : 'text-green-950/75 hover:text-green-950 hover:bg-green-900/10'
                 }`}
               >
-                {t} ({count(t)})
+                <span>{t}</span>
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-full ${
+                    active
+                      ? 'bg-green-500 text-green-950 font-bold'
+                      : 'bg-green-950/10 text-green-950'
+                  }`}
+                >
+                  {c}
+                </span>
               </button>
             )
           })}
         </div>
+      </div>
 
+      {/* Olive Frosted Search & Sort Toolbar */}
+      <div
+        style={{ backgroundColor: 'rgba(132, 196, 118, 0.35)' }}
+        className="backdrop-blur-md border border-green-950/15 rounded-2xl p-4 shadow-sm space-y-3"
+      >
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search
-              size={17}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-green-300"
+              size={16}
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-green-300 pointer-events-none"
             />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search reference or court..."
-              className="w-full rounded-xl pl-10 pr-9 py-2.5 text-sm sm:text-base bg-green-900 text-white placeholder-green-300/70 border border-green-500/30 shadow-sm focus:outline-none focus:border-green-400 transition"
+              placeholder="Search reference number or court name..."
+              className="h-11 w-full rounded-xl pl-10 pr-9 text-sm bg-green-950 text-white placeholder-green-300/60 border border-green-900/20 hover:border-green-700 focus:outline-none focus:border-green-400 transition"
             />
             {search && (
               <button
+                type="button"
                 onClick={() => setSearch('')}
                 aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-green-300 hover:text-white"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-green-300 hover:text-white cursor-pointer"
               >
                 <X size={16} />
               </button>
@@ -244,17 +304,34 @@ export default function MyBookings({ mode = 'active' }) {
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
-              className="w-full rounded-xl pl-9 pr-8 py-2.5 text-sm sm:text-base bg-green-900 text-white border border-green-500/30 shadow-sm focus:outline-none focus:border-green-400 transition cursor-pointer"
+              className="h-11 w-full rounded-xl pl-9 pr-8 text-sm bg-green-950 text-white border border-green-900/20 hover:border-green-700 focus:outline-none focus:border-green-400 transition cursor-pointer"
             >
               <option value="newest">Newest booked</option>
               <option value="play">Play date (soonest)</option>
             </select>
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-green-950/15 text-xs sm:text-sm text-green-950/85">
+          <span>
+            Showing <strong className="text-green-950">{shown.length}</strong> of{' '}
+            <strong className="text-green-950">{mine.length}</strong> reservation(s)
+          </span>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1 text-green-950 hover:opacity-75 font-bold underline underline-offset-2 cursor-pointer"
+            >
+              <RotateCcw size={12} />
+              Reset filters
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
-        <p className="bg-red-100 text-red-700 border border-red-300 p-4 rounded-xl mb-5 text-base">
+        <p className="bg-red-100 text-red-700 border border-red-300 p-4 rounded-xl text-base">
           {error}
         </p>
       )}
@@ -266,7 +343,7 @@ export default function MyBookings({ mode = 'active' }) {
             <CalendarX size={28} />
           </div>
           <p className="text-lg sm:text-xl font-bold text-white">
-            {mine.length === 0 ? cfg.empty : 'No bookings match your search.'}
+            {mine.length === 0 ? cfg.empty : 'No bookings match your filters.'}
           </p>
           <p className="text-sm sm:text-base text-green-200/80 mt-1.5 max-w-md mx-auto">
             {mine.length === 0
@@ -275,7 +352,7 @@ export default function MyBookings({ mode = 'active' }) {
                 : 'Your completed and past reservations will appear here automatically.'
               : 'Try clearing your search filter or switching to another status tab.'}
           </p>
-          {mode === 'active' && mine.length === 0 && (
+          {mine.length === 0 && mode === 'active' ? (
             <Link
               to="/book"
               className="inline-flex items-center gap-2 mt-6 rounded-xl bg-green-500 hover:bg-green-400 text-green-950 font-bold text-base px-6 py-3 transition shadow-sm"
@@ -283,12 +360,23 @@ export default function MyBookings({ mode = 'active' }) {
               Book a court
               <ArrowUpRight size={18} />
             </Link>
+          ) : (
+            hasFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1.5 mt-5 rounded-xl bg-green-500 hover:bg-green-400 text-green-950 font-bold text-sm px-5 py-2.5 transition cursor-pointer"
+              >
+                <RotateCcw size={15} />
+                Reset filters
+              </button>
+            )
           )}
         </div>
       )}
 
       {/* Bookings List */}
-      <div className="space-y-5">
+      <div className="space-y-4">
         {paginated.map((b) => {
           const rentalsTotal = b.rentals.reduce((s, r) => s + Number(r.amount), 0)
           const courtAmount = Number(b.total_amount) + Number(b.discount_amount) - rentalsTotal
@@ -298,18 +386,35 @@ export default function MyBookings({ mode = 'active' }) {
           return (
             <article
               key={b.id}
-              className="bg-green-900 text-white border border-green-500/30 hover:border-green-400/60 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl transition"
+              className={`bg-green-900 text-white border border-green-500/30 hover:border-green-400/60 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl transition ${CARD_ACCENT[b.phase] || ''}`}
             >
+              {/* Top Row: Court Name + Copyable Reference + Status Badge */}
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                    {b.court_name}
-                  </h2>
-                  <p className="inline-flex items-center gap-1 font-mono text-xs sm:text-sm text-green-300 mt-1">
-                    <Hash size={13} className="text-green-400" />
-                    {b.reference_no}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                      {b.court_name}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => copyRef(b.reference_no)}
+                      title="Click to copy reference number"
+                      className="inline-flex items-center gap-1.5 font-mono text-xs bg-green-950/90 hover:bg-green-950 border border-green-500/30 text-green-300 rounded-lg px-2.5 py-1 transition cursor-pointer"
+                    >
+                      <Hash size={12} className="text-green-400" />
+                      <span>{b.reference_no}</span>
+                      {copiedRef === b.reference_no ? (
+                        <Check size={12} className="text-green-400" />
+                      ) : (
+                        <Copy size={12} className="text-green-400/75" />
+                      )}
+                    </button>
+                  </div>
+                  <p className="text-xs text-green-300/75 mt-1">
+                    Booked {fmtDateTime(b.created_at)}
                   </p>
                 </div>
+
                 <span
                   className={`shrink-0 text-xs font-bold px-3.5 py-1.5 rounded-full capitalize ${STATUS_BADGE[b.phase]}`}
                 >
@@ -317,6 +422,7 @@ export default function MyBookings({ mode = 'active' }) {
                 </span>
               </div>
 
+              {/* Core Info Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-green-950/75 border border-green-500/20 rounded-xl p-4 text-sm sm:text-base">
                 <div>
                   <p className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-green-300/80 mb-1">
@@ -356,14 +462,21 @@ export default function MyBookings({ mode = 'active' }) {
               </div>
 
               {b.rentals.length > 0 && (
-                <p className="text-sm text-green-100">
-                  <span className="font-semibold text-green-300">Rentals:</span>{' '}
-                  {b.rentals.map((r) => `${r.item_name} × ${r.quantity}`).join(', ')}
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm">
+                  <span className="font-semibold text-green-300 mr-1">Rentals:</span>
+                  {b.rentals.map((r, idx) => (
+                    <span
+                      key={idx}
+                      className="bg-green-950/80 border border-green-500/25 text-green-100 rounded-lg px-2.5 py-1 text-xs font-medium"
+                    >
+                      {r.item_name} × {r.quantity}
+                    </span>
+                  ))}
+                </div>
               )}
 
               {hint && (
-                <div className="flex items-start gap-2.5 text-sm bg-green-950 border border-green-500/25 rounded-xl p-3.5 text-green-100">
+                <div className="flex items-start gap-2.5 text-sm bg-green-950/90 border border-green-500/25 rounded-xl p-3.5 text-green-100">
                   <Info size={17} className="text-green-400 shrink-0 mt-0.5" />
                   <p>{hint}</p>
                 </div>
@@ -377,31 +490,36 @@ export default function MyBookings({ mode = 'active' }) {
                 </p>
               )}
 
-              {/* Expandable Price Breakdown, Venue Location & Downloadable Receipt */}
+              {/* Expandable Price Breakdown, Venue Location & Receipt Screenshot */}
               {open && (
-                <div className="bg-green-950/80 border border-green-500/25 rounded-xl p-4 sm:p-5 space-y-3 text-sm sm:text-base">
-                  <div className="flex justify-between gap-3">
-                    <span className="text-green-200">Court Fee</span>
-                    <span className="font-medium">{money(courtAmount)}</span>
-                  </div>
-                  {b.rentals.map((r, i) => (
-                    <div key={i} className="flex justify-between gap-3">
-                      <span className="text-green-200">
-                        {r.item_name} × {r.quantity}
-                        {r.pricing_type === 'per_hour' ? ' (per hour)' : ''}
-                      </span>
-                      <span className="font-medium">{money(r.amount)}</span>
+                <div className="bg-green-950/85 border border-green-500/25 rounded-xl p-4 sm:p-5 space-y-3.5 text-sm sm:text-base">
+                  <p className="text-xs font-bold uppercase tracking-wider text-green-400">
+                    Price Breakdown
+                  </p>
+                  <div className="space-y-2">
+                    <div className="flex justify-between gap-3">
+                      <span className="text-green-200">Court Fee</span>
+                      <span className="font-medium">{money(courtAmount)}</span>
                     </div>
-                  ))}
-                  {Number(b.discount_amount) > 0 && (
-                    <div className="flex justify-between gap-3 text-green-300">
-                      <span>Promo {b.promo_code ? `(${b.promo_code})` : ''}</span>
-                      <span>- {money(b.discount_amount)}</span>
+                    {b.rentals.map((r, i) => (
+                      <div key={i} className="flex justify-between gap-3">
+                        <span className="text-green-200">
+                          {r.item_name} × {r.quantity}
+                          {r.pricing_type === 'per_hour' ? ' (per hour)' : ''}
+                        </span>
+                        <span className="font-medium">{money(r.amount)}</span>
+                      </div>
+                    ))}
+                    {Number(b.discount_amount) > 0 && (
+                      <div className="flex justify-between gap-3 text-green-300">
+                        <span>Promo {b.promo_code ? `(${b.promo_code})` : ''}</span>
+                        <span>- {money(b.discount_amount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-3 border-t border-green-500/25 pt-2.5 text-base sm:text-lg font-bold text-green-300">
+                      <span>Total Paid / Due</span>
+                      <span>{money(b.total_amount)}</span>
                     </div>
-                  )}
-                  <div className="flex justify-between gap-3 border-t border-green-500/25 pt-2.5 text-base sm:text-lg font-bold text-green-300">
-                    <span>Total Paid / Due</span>
-                    <span>{money(b.total_amount)}</span>
                   </div>
 
                   {/* Venue Location Box */}
@@ -412,7 +530,9 @@ export default function MyBookings({ mode = 'active' }) {
                           <MapPin size={13} className="text-green-400" /> Venue Location
                         </p>
                         <p className="font-semibold text-white">{venue.name || 'PickleHub'}</p>
-                        {venue.address && <p className="text-xs sm:text-sm text-green-100/90">{venue.address}</p>}
+                        {venue.address && (
+                          <p className="text-xs sm:text-sm text-green-100/90">{venue.address}</p>
+                        )}
                         {venue.note && <p className="text-xs text-green-300">{venue.note}</p>}
                       </div>
                       {mapUrl && (
@@ -429,26 +549,12 @@ export default function MyBookings({ mode = 'active' }) {
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <p className="text-xs text-green-300/80">
-                      Booked on {fmtDateTime(b.created_at)}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => downloadBookingReceipt(b, venue)}
-                      className="inline-flex items-center gap-2 rounded-xl bg-green-500 hover:bg-green-400 text-green-950 font-bold text-xs sm:text-sm px-4 py-2 transition shadow-sm"
-                    >
-                      <Download size={15} />
-                      Download Receipt (PNG)
-                    </button>
-                  </div>
-
                   {b.payment_receipt && (
                     <a
                       href={`/uploads/${b.payment_receipt}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="block pt-2"
+                      className="block pt-1"
                     >
                       <img
                         src={`/uploads/${b.payment_receipt}`}
@@ -463,31 +569,44 @@ export default function MyBookings({ mode = 'active' }) {
                 </div>
               )}
 
-              <div className="flex flex-wrap gap-3 pt-1">
+              {/* Card Action Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-green-500/20">
                 <button
-                  onClick={() => setOpenId(open ? null : b.id)}
-                  className="flex-1 min-w-[9rem] rounded-xl border border-green-500/40 text-green-50 font-semibold hover:bg-green-800 py-2.5 transition"
+                  type="button"
+                  onClick={() => downloadBookingReceipt(b, venue)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-green-500 hover:bg-green-400 text-green-950 font-bold text-xs sm:text-sm px-4 py-2.5 transition shadow-sm cursor-pointer"
                 >
-                  {open ? 'Hide details' : 'View details'}
+                  <Download size={15} />
+                  Download Receipt
                 </button>
-                {b.status === 'pending' && (
+
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {b.status === 'pending' && (
+                    <button
+                      disabled={busyId === b.id}
+                      onClick={() => cancel(b)}
+                      className="rounded-xl border border-red-400/60 text-red-200 font-semibold text-xs sm:text-sm hover:bg-red-500/20 px-4 py-2.5 transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {busyId === b.id ? 'Cancelling...' : 'Cancel booking'}
+                    </button>
+                  )}
                   <button
-                    disabled={busyId === b.id}
-                    onClick={() => cancel(b)}
-                    className="flex-1 min-w-[9rem] rounded-xl border border-red-400/60 text-red-200 font-semibold hover:bg-red-500/20 py-2.5 transition disabled:opacity-50"
+                    onClick={() => setOpenId(open ? null : b.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-green-500/40 text-green-50 font-semibold text-xs sm:text-sm hover:bg-green-800 px-4 py-2.5 transition cursor-pointer"
                   >
-                    {busyId === b.id ? 'Cancelling...' : 'Cancel booking'}
+                    <span>{open ? 'Hide details' : 'View details'}</span>
+                    {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   </button>
-                )}
+                </div>
               </div>
             </article>
           )
         })}
       </div>
 
-      {/* Pagination Controls (Always visible when there is at least 1 booking) */}
+      {/* Pagination Controls */}
       {!loading && !error && shown.length > 0 && (
-        <div className="mt-6 bg-green-900 text-white border border-green-500/30 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+        <div className="bg-green-900 text-white border border-green-500/30 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
           <p className="text-xs sm:text-sm text-green-200">
             Showing{' '}
             <span className="font-bold text-white">
@@ -501,7 +620,7 @@ export default function MyBookings({ mode = 'active' }) {
               type="button"
               disabled={safePage <= 1}
               onClick={() => goToPage(safePage - 1)}
-              className="inline-flex items-center gap-1 rounded-xl border border-green-500/40 px-3.5 py-2 text-xs sm:text-sm font-semibold text-green-100 hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              className="inline-flex items-center gap-1 rounded-xl border border-green-500/40 px-3.5 py-2 text-xs sm:text-sm font-semibold text-green-100 hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
             >
               <ChevronLeft size={16} />
               Prev
@@ -515,7 +634,7 @@ export default function MyBookings({ mode = 'active' }) {
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => goToPage(safePage + 1)}
-              className="inline-flex items-center gap-1 rounded-xl border border-green-500/40 px-3.5 py-2 text-xs sm:text-sm font-semibold text-green-100 hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              className="inline-flex items-center gap-1 rounded-xl border border-green-500/40 px-3.5 py-2 text-xs sm:text-sm font-semibold text-green-100 hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
             >
               Next
               <ChevronRight size={16} />

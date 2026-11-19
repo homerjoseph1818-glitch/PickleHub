@@ -45,7 +45,7 @@ export default function CourtBooking() {
           <h1 className="text-3xl sm:text-4xl font-bold text-green-950 tracking-tight">
             Court Booking
           </h1>
-          <p className="text-green-950/80 text-base mt-1">
+          <p className="text-green-950/100 text-base mt-1">
             Choose an available pickleball court to view live time slots
           </p>
         </div>

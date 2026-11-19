@@ -29,7 +29,13 @@ export default function CustomerLayout() {
   const hideWhenCollapsed = open ? '' : 'lg:hidden'
 
   return (
-    <div className="min-h-dvh bg-[#B8C49A] text-green-950">
+    <div
+      className="min-h-dvh bg-[#B8C49A] bg-cover bg-center bg-fixed text-green-950"
+      style={{
+        backgroundImage:
+          "linear-gradient(rgba(184, 196, 154, 0.90), rgba(8, 37, 3, 0.72)), url('/background.png')",
+      }}
+    >
       {/* dark overlay (phone/tablet) */}
       {mobileOpen && (
         <div

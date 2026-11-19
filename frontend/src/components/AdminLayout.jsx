@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import {
-  LayoutDashboard, LayoutGrid, LogOut, Menu, X, PanelLeftClose, PanelLeftOpen,
+  LayoutDashboard, LayoutGrid, Menu, X, PanelLeftClose, PanelLeftOpen,
   Users, ShieldCheck, CalendarDays, Tag, QrCode, ClipboardList, History, User, FileText, MapPin,
 } from 'lucide-react'
 import Avatar from './Avatar'
@@ -36,7 +36,13 @@ export default function AdminLayout() {
   const hideWhenCollapsed = open ? '' : 'lg:hidden'
 
   return (
-    <div className="min-h-dvh bg-[#B8C49A] text-green-950">
+    <div
+      className="min-h-dvh bg-[#B8C49A] bg-cover bg-center bg-fixed text-green-950"
+      style={{
+        backgroundImage:
+          "linear-gradient(rgba(184, 196, 154, 0.90), rgba(8, 37, 3, 0.72)), url('/background.png')",
+      }}
+    >
       {/* dark overlay (phone/tablet) */}
       {mobileOpen && (
         <div
@@ -80,28 +86,28 @@ export default function AdminLayout() {
             Menu
           </p>
           {links
-  .filter((l) => !l.defaultAdminOnly || user.is_default_admin)
-  .map(({ to, label, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              title={label}
-              onClick={() => setMobileOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2.5 transition ${
-                  open ? '' : 'lg:justify-center lg:px-0'
-                } ${
-                  isActive
-                    ? 'bg-green-500 text-green-950 font-semibold'
-                    : 'text-green-100 hover:bg-green-900'
-                }`
-              }
-            >
-              <Icon size={18} className="shrink-0" />
-              <span className={hideWhenCollapsed}>{label}</span>
-            </NavLink>
-          ))}
+            .filter((l) => !l.defaultAdminOnly || user.is_default_admin)
+            .map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                title={label}
+                onClick={() => setMobileOpen(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2.5 transition ${
+                    open ? '' : 'lg:justify-center lg:px-0'
+                  } ${
+                    isActive
+                      ? 'bg-green-500 text-green-950 font-semibold'
+                      : 'text-green-100 hover:bg-green-900'
+                  }`
+                }
+              >
+                <Icon size={18} className="shrink-0" />
+                <span className={hideWhenCollapsed}>{label}</span>
+              </NavLink>
+            ))}
         </nav>
 
         {/* account (nasa baba) */}
@@ -114,8 +120,8 @@ export default function AdminLayout() {
           <div className={`min-w-0 flex-1 ${hideWhenCollapsed}`}>
             <p className="text-sm font-semibold truncate">{user.full_name}</p>
             <p className="text-xs text-green-300">
-  {user.is_default_admin ? 'Default Admin' : 'Admin'}
-</p>
+              {user.is_default_admin ? 'Default Admin' : 'Admin'}
+            </p>
           </div>
           <LogoutButton />
         </div>

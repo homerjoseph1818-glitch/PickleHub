@@ -120,7 +120,7 @@ export default function Courts() {
       <div className="flex items-center justify-between gap-3 mb-8">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Court Management</h1>
-          <p className="text-gray-600 text-sm">{courts.length} court(s)</p>
+          <p className="text-gray-900 text-sm">{courts.length} court(s)</p>
         </div>
         <button
           onClick={openAdd}
@@ -135,7 +135,7 @@ export default function Courts() {
           {error}
         </p>
       )}
-      {loading && <p className="text-gray-600">Loading...</p>}
+      {loading && <p className="text-gray-900">Loading...</p>}
       {!loading && !error && courts.length === 0 && (
         <p className="text-green-900">No courts yet. Click "Add Court" to create one.</p>
       )}

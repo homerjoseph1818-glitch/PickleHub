@@ -7,6 +7,7 @@ import {
   Users,
   ChevronRight,
   ArrowUpRight,
+  TrendingUp,
 } from 'lucide-react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
@@ -21,6 +22,7 @@ const fmt12 = (t) => {
 }
 const fmtDay = (s) =>
   new Date(`${s}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+const ymd = (d) => d.toLocaleDateString('en-CA')
 
 const STATUS_BADGE = {
   pending: 'bg-yellow-400 text-green-950',
@@ -31,97 +33,119 @@ const STATUS_BADGE = {
 }
 const PAY_LABEL = { unpaid: 'Unpaid', pending: 'To verify', verified: 'Paid', rejected: 'Rejected' }
 
-// Exact original bg-green-900 color, compact padding, with subtle border & shadow
 const card =
-  'bg-green-900 bg-gradient-to-b from-green-950/40 via-green-950/70 to-black/40 text-white border border-green-800/70 shadow-[inset_0_1px_0_0_rgba(134,239,172,0.14),0_4px_12px_rgba(2,24,11,0.35)] rounded-2xl p-4'
-function StatCard({ icon: Icon, label, value, hint, to, alert }) {
+  'bg-green-900 bg-gradient-to-b from-green-950/40 via-green-950/70 to-black/40 text-white border border-green-800/70 shadow-md rounded-2xl p-4 sm:p-5'
+
+function StatCard({ icon: Icon, label, value, hint, to, alert, delay = 0 }) {
   const body = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-green-300">{label}</p>
+        <p className="text-xs font-medium text-green-300">{label}</p>
         <span
-          className={`h-8 w-8 rounded-lg flex items-center justify-center border ${
+          className={`h-8 w-8 rounded-xl flex items-center justify-center border transition-transform duration-200 group-hover:scale-105 ${
             alert
               ? 'bg-yellow-400 text-green-950 border-yellow-300'
-              : 'bg-green-800/90 text-green-300 border-green-700/70'
+              : 'bg-green-950/80 text-green-300 border-green-800/80'
           }`}
         >
-          <Icon size={15} />
+          <Icon size={15} className={alert ? 'animate-pulse' : ''} />
         </span>
       </div>
 
-      <p className="text-2xl sm:text-[26px] font-bold mt-1.5 text-green-300 leading-tight break-words">
+      <p className="text-2xl sm:text-[26px] font-bold mt-2 text-white leading-tight break-words">
         {value}
       </p>
 
-      <div className="mt-2">
+      <div className="mt-2.5 flex items-center justify-between gap-2">
         <span
-          className={`inline-block text-[11px] px-2 py-0.5 rounded-full ${
+          className={`inline-block text-[11px] px-2.5 py-0.5 rounded-full ${
             alert
-              ? 'bg-yellow-400/20 text-yellow-200 border border-yellow-400/30'
-              : 'bg-green-800/80 text-green-200 border border-green-700/50'
+              ? 'bg-yellow-400/20 text-yellow-200 border border-yellow-400/30 font-medium'
+              : 'bg-green-950/70 text-green-200 border border-green-800/60'
           }`}
         >
           {hint}
         </span>
+        {to && (
+          <ArrowUpRight
+            size={14}
+            className="text-green-400/70 group-hover:text-green-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-200"
+          />
+        )}
       </div>
     </>
   )
 
-  const cls = `${card} block transition-all duration-150 ${
+  const cls = `${card} dash-rise group block transition-all duration-200 ${
     alert ? 'border-yellow-400/60' : ''
   }`
 
   return to ? (
-    <Link to={to} className={`${cls} hover:border-green-400 hover:-translate-y-0.5`}>
+    <Link
+      to={to}
+      style={{ animationDelay: `${delay}ms` }}
+      className={`${cls} hover:border-green-400/70 hover:-translate-y-0.5 cursor-pointer`}
+    >
       {body}
     </Link>
   ) : (
-    <div className={cls}>{body}</div>
+    <div style={{ animationDelay: `${delay}ms` }} className={cls}>
+      {body}
+    </div>
   )
 }
 
 function BookingRow({ b, showDate }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-2.5 border-t border-green-800 first:border-t-0 hover:bg-green-800/40 -mx-2 px-2 rounded-lg transition-colors">
-      <div className="min-w-0">
-        <p className="text-sm font-medium truncate">{b.customer_name}</p>
-        <p className="text-xs text-green-300 truncate">
-          {b.court_name} · {showDate ? `${fmtDay(b.booking_date)}, ` : ''}
-          {fmt12(b.start_time)} - {fmt12(b.end_time)}
-        </p>
+    <div className="flex items-center justify-between gap-3 py-2.5 border-t border-green-800/80 first:border-t-0 hover:bg-green-800/35 -mx-2 px-2 rounded-xl transition-colors duration-150">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="h-8 w-8 rounded-lg bg-green-950 border border-green-800 text-green-300 font-bold text-xs flex items-center justify-center shrink-0">
+          {b.customer_name?.charAt(0).toUpperCase() || '?'}
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-white truncate">{b.customer_name}</p>
+          <p className="text-xs text-green-300/90 truncate">
+            {b.court_name} · {showDate ? `${fmtDay(b.booking_date)}, ` : ''}
+            {fmt12(b.start_time)} – {fmt12(b.end_time)}
+          </p>
+        </div>
       </div>
+
       <div className="text-right shrink-0">
         <span
-          className={`text-[11px] px-2 py-0.5 rounded-full font-semibold capitalize ${STATUS_BADGE[b.status]}`}
+          className={`inline-block text-[11px] px-2.5 py-0.5 rounded-full font-semibold capitalize ${STATUS_BADGE[b.status]}`}
         >
           {b.status}
         </span>
         <p className="text-xs text-green-200 mt-1">
-          {money(b.total_amount)} · {b.payment_method === 'gcash' ? 'GCash' : 'Cash'}{' '}
-          {b.payment_status === 'pending' ? `(${PAY_LABEL.pending.toLowerCase()})` : ''}
+          <span className="font-semibold text-white">{money(b.total_amount)}</span> ·{' '}
+          {b.payment_method === 'gcash' ? 'GCash' : 'Cash'}
+          {b.payment_status === 'pending' ? ` (${PAY_LABEL.pending.toLowerCase()})` : ''}
         </p>
       </div>
     </div>
   )
 }
 
-function ListCard({ title, link, linkLabel = 'View all', empty, children, isEmpty }) {
+function ListCard({ title, link, linkLabel = 'View all', empty, children, isEmpty, delay = 0 }) {
   return (
-    <section className={card}>
-      <div className="flex items-center justify-between gap-3 mb-2">
+    <section style={{ animationDelay: `${delay}ms` }} className={`${card} dash-rise`}>
+      <div className="flex items-center justify-between gap-3 mb-2.5">
         <h2 className="text-sm font-bold text-green-300">{title}</h2>
         {link && (
           <Link
             to={link}
-            className="inline-flex items-center gap-1 text-xs text-green-200 hover:text-white transition"
+            className="group inline-flex items-center gap-1 text-xs font-medium text-green-200 hover:text-white transition"
           >
             {linkLabel}
-            <ArrowUpRight size={13} />
+            <ArrowUpRight
+              size={13}
+              className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+            />
           </Link>
         )}
       </div>
-      {isEmpty ? <p className="text-xs text-green-200 py-3">{empty}</p> : children}
+      {isEmpty ? <p className="text-xs text-green-200/80 py-4 text-center">{empty}</p> : children}
     </section>
   )
 }
@@ -129,26 +153,56 @@ function ListCard({ title, link, linkLabel = 'View all', empty, children, isEmpt
 export default function AdminDashboard() {
   const { user } = useAuth()
   const [data, setData] = useState(null)
-  const [days, setDays] = useState(7)
+  const [upcomingTrend, setUpcomingTrend] = useState([])
+  const [rangeMode, setRangeMode] = useState('7') // '7' | '30' | 'next7'
   const [metric, setMetric] = useState('revenue')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  const load = () =>
-    api
-      .get('/dashboard', { params: { days } })
-      .then(({ data }) => {
-        setData(data)
+  const buildNext7Trend = (allBookings) => {
+    const base = new Date()
+    const daysList = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(base)
+      d.setDate(d.getDate() + i)
+      return ymd(d)
+    })
+
+    return daysList.map((dateStr) => {
+      const dayItems = allBookings.filter((b) => b.booking_date === dateStr)
+      const validBookings = dayItems.filter((b) =>
+        ['pending', 'approved', 'completed'].includes(b.status)
+      )
+      const paidBookings = dayItems.filter(
+        (b) => ['approved', 'completed'].includes(b.status) && b.payment_status === 'verified'
+      )
+      return {
+        date: dateStr,
+        bookings: validBookings.length,
+        revenue: paidBookings.reduce((sum, b) => sum + Number(b.total_amount || 0), 0),
+      }
+    })
+  }
+
+  const load = () => {
+    const apiDays = rangeMode === '30' ? 30 : 7
+    Promise.all([
+      api.get('/dashboard', { params: { days: apiDays } }),
+      api.get('/bookings/admin').catch(() => ({ data: [] })),
+    ])
+      .then(([dashRes, bookRes]) => {
+        setData(dashRes.data)
+        setUpcomingTrend(buildNext7Trend(bookRes.data || []))
         setError('')
       })
       .catch((err) => setError(err.response?.data?.message || 'Failed to load dashboard'))
       .finally(() => setLoading(false))
+  }
 
   useEffect(() => {
     load()
     const t = setInterval(load, 60000)
     return () => clearInterval(t)
-  }, [days])
+  }, [rangeMode])
 
   const todayLabel = new Date().toLocaleDateString(undefined, {
     weekday: 'long',
@@ -156,7 +210,7 @@ export default function AdminDashboard() {
     day: 'numeric',
     year: 'numeric',
   })
-  const today = new Date().toLocaleDateString('en-CA')
+  const today = ymd(new Date())
 
   const c = data?.cards
   const pct =
@@ -164,24 +218,82 @@ export default function AdminDashboard() {
       ? Math.round(((c.revenue_month - c.revenue_last_month) / c.revenue_last_month) * 100)
       : null
 
-  const trend = data?.trend || []
+  const trend = rangeMode === 'next7' ? upcomingTrend : data?.trend || []
   const max = Math.max(1, ...trend.map((t) => t[metric]))
   const totalRevenue = trend.reduce((s, t) => s + t.revenue, 0)
   const totalBookings = trend.reduce((s, t) => s + t.bookings, 0)
+  const showBarLabels = rangeMode !== '30'
+
+  const chartTitle =
+    rangeMode === 'next7'
+      ? 'Next 7 days (Upcoming)'
+      : rangeMode === '30'
+      ? 'Last 30 days'
+      : 'Last 7 days'
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-green-950">
-          Welcome back, {user.full_name.split(' ')[0]}!
-        </h1>
-        <p className="text-gray-600 text-sm">{todayLabel}</p>
+    <div className="max-w-6xl mx-auto space-y-5">
+      {/* GPU-accelerated animations */}
+      <style>{`
+        @keyframes dashRise {
+          from { opacity: 0; transform: translateY(10px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes barGrow {
+          from { transform: scaleY(0); opacity: 0.4; }
+          to { transform: scaleY(1); opacity: 1; }
+        }
+        .dash-rise {
+          animation: dashRise 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .dash-bar {
+          transform-origin: bottom;
+          animation: barGrow 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .dash-rise, .dash-bar { animation: none !important; }
+        }
+      `}</style>
+
+      {/* Page Header */}
+      <div className="dash-rise flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-green-950">
+            Welcome back, {user.full_name.split(' ')[0]}!
+          </h1>
+          <p className="text-green-950/75 text-sm">{todayLabel}</p>
+        </div>
+        <Link
+          to="/admin/reports"
+          className="group inline-flex items-center gap-1.5 self-start sm:self-auto text-xs font-semibold bg-green-950 hover:bg-green-900 text-white px-3.5 py-2 rounded-full transition"
+        >
+          <TrendingUp size={14} className="text-green-400" />
+          Full Reports
+          <ArrowUpRight
+            size={13}
+            className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+          />
+        </Link>
       </div>
 
       {error && (
-        <p className="bg-red-100 text-red-700 border border-red-300 p-3 rounded-lg text-sm">{error}</p>
+        <p className="bg-red-100 text-red-700 border border-red-300 p-3 rounded-xl text-sm">{error}</p>
       )}
-      {loading && <p className="text-gray-600 text-sm">Loading...</p>}
+
+      {/* Loading Skeleton */}
+      {loading && (
+        <div className="space-y-5 animate-pulse">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="h-28 bg-green-900/80 border border-green-800 rounded-2xl" />
+            ))}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="lg:col-span-2 h-64 bg-green-900/80 border border-green-800 rounded-2xl" />
+            <div className="h-64 bg-green-900/80 border border-green-800 rounded-2xl" />
+          </div>
+        </div>
+      )}
 
       {data && (
         <>
@@ -193,6 +305,7 @@ export default function AdminDashboard() {
               value={c.today_bookings}
               hint="Pending, approved and completed"
               to="/admin/bookings"
+              delay={40}
             />
             <StatCard
               icon={Clock}
@@ -201,6 +314,7 @@ export default function AdminDashboard() {
               hint={c.pending_approvals > 0 ? 'Waiting for your review' : 'All caught up'}
               to="/admin/bookings?tab=pending"
               alert={c.pending_approvals > 0}
+              delay={90}
             />
             <StatCard
               icon={Wallet}
@@ -211,6 +325,8 @@ export default function AdminDashboard() {
                   ? 'Paid bookings by play date'
                   : `${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct)}% vs last month`
               }
+              to="/admin/reports"
+              delay={140}
             />
             <StatCard
               icon={Users}
@@ -218,33 +334,40 @@ export default function AdminDashboard() {
               value={c.customers}
               hint="Registered accounts"
               to="/admin/customers"
+              delay={190}
             />
           </section>
 
           {/* Chart + Side Cards */}
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className={`${card} lg:col-span-2 flex flex-col justify-between`}>
+            <div
+              style={{ animationDelay: '220ms' }}
+              className={`${card} dash-rise lg:col-span-2 flex flex-col justify-between`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
-                  <h2 className="text-sm font-bold text-green-300">Last {days} days</h2>
-                  <p className="text-xs text-green-200">
-                    {metric === 'revenue' ? 'Paid bookings by play date' : 'Bookings by play date'}
+                  <h2 className="text-sm font-bold text-green-300">{chartTitle}</h2>
+                  <p className="text-xs text-green-200/85">
+                    {metric === 'revenue'
+                      ? 'Paid bookings grouped by play date'
+                      : 'Active & scheduled bookings by play date'}
                   </p>
                 </div>
 
                 {/* Compact Pill Toggles */}
                 <div className="flex flex-wrap gap-2">
-                  <div className="flex rounded-full bg-green-950/50 border border-green-700 p-0.5 text-xs">
+                  <div className="flex rounded-full bg-green-950/80 border border-green-800 p-0.5 text-xs">
                     {[
                       ['revenue', 'Revenue'],
                       ['bookings', 'Bookings'],
                     ].map(([k, l]) => (
                       <button
                         key={k}
+                        type="button"
                         onClick={() => setMetric(k)}
-                        className={`px-3 py-1 rounded-full transition ${
+                        className={`px-3 py-1 rounded-full transition-all duration-200 cursor-pointer ${
                           metric === k
-                            ? 'bg-white text-green-950 font-semibold'
+                            ? 'bg-white text-green-950 font-semibold shadow-xs'
                             : 'text-green-200 hover:text-white'
                         }`}
                       >
@@ -252,93 +375,143 @@ export default function AdminDashboard() {
                       </button>
                     ))}
                   </div>
-                  <div className="flex rounded-full bg-green-950/50 border border-green-700 p-0.5 text-xs">
-                    {[7, 30].map((d) => (
+                  <div className="flex rounded-full bg-green-950/80 border border-green-800 p-0.5 text-xs">
+                    {[
+                      ['7', '7D'],
+                      ['30', '30D'],
+                      ['next7', 'Next 7D'],
+                    ].map(([val, label]) => (
                       <button
-                        key={d}
-                        onClick={() => setDays(d)}
-                        className={`px-2.5 py-1 rounded-full transition ${
-                          days === d
-                            ? 'bg-green-400 text-green-950 font-semibold'
+                        key={val}
+                        type="button"
+                        onClick={() => setRangeMode(val)}
+                        className={`px-2.5 py-1 rounded-full transition-all duration-200 cursor-pointer ${
+                          rangeMode === val
+                            ? 'bg-green-400 text-green-950 font-semibold shadow-xs'
                             : 'text-green-200 hover:text-white'
                         }`}
                       >
-                        {d}D
+                        {label}
                       </button>
                     ))}
                   </div>
                 </div>
               </div>
 
-              {/* Compact Bar Chart */}
-              <div className="relative flex items-end gap-1 h-40 border-b border-green-700 pt-3">
+              {/* Animated Bar Chart (re-animates smoothly on range/metric change) */}
+              <div
+                key={`${rangeMode}-${metric}`}
+                className="relative flex items-end gap-1.5 h-44 border-b border-green-800 pt-4"
+              >
                 <div className="absolute inset-0 flex flex-col justify-between pointer-events-none pb-5">
-                  <div className="border-b border-green-800/60 w-full" />
-                  <div className="border-b border-green-800/60 w-full" />
-                  <div className="border-b border-green-800/60 w-full" />
+                  <div className="border-b border-green-800/50 w-full" />
+                  <div className="border-b border-green-800/50 w-full" />
+                  <div className="border-b border-green-800/50 w-full" />
                 </div>
 
-                {trend.map((t) => {
+                {trend.map((t, idx) => {
                   const v = t[metric]
+                  const isToday = t.date === today
+                  const isFuture = t.date > today
                   return (
                     <div
                       key={t.date}
-                      title={`${fmtDay(t.date)}: ${money(t.revenue)} · ${t.bookings} booking(s)`}
-                      className="relative z-10 flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-1"
+                      title={`${fmtDay(t.date)}${isToday ? ' (Today)' : ''}: ${money(t.revenue)} · ${t.bookings} booking(s)`}
+                      className="group relative z-10 flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-1"
                     >
-                      {days === 7 && v > 0 && (
-                        <span className="text-[10px] text-green-200 truncate max-w-full">
+                      {showBarLabels && v > 0 && (
+                        <span
+                          style={{ animationDelay: `${idx * 25 + 120}ms` }}
+                          className="dash-rise text-[10px] font-medium text-green-200 group-hover:text-white truncate max-w-full transition-colors"
+                        >
                           {metric === 'revenue' ? moneyShort(v) : v}
                         </span>
                       )}
                       <div
-                        className={`w-full max-w-[28px] rounded-t-md transition-all ${
+                        style={{
+                          height: v === 0 ? 2 : `${Math.max(4, (v / max) * 80)}%`,
+                          animationDelay: `${idx * 25}ms`,
+                        }}
+                        className={`dash-bar w-full max-w-[30px] rounded-t-md group-hover:brightness-110 transition-[filter] duration-150 ${
                           v === 0
-                            ? 'bg-green-800'
-                            : t.date === today
+                            ? 'bg-green-900'
+                            : isToday
                             ? 'bg-gradient-to-t from-green-400 to-green-200'
+                            : isFuture
+                            ? 'bg-gradient-to-t from-sky-500 to-sky-300'
                             : 'bg-gradient-to-t from-green-600 to-green-400'
                         }`}
-                        style={{ height: v === 0 ? 2 : `${Math.max(3, (v / max) * 80)}%` }}
                       />
                     </div>
                   )
                 })}
               </div>
 
-              <div className="flex gap-1 mt-1.5">
-                {trend.map((t, i) => (
-                  <span
-                    key={t.date}
-                    className="flex-1 min-w-0 text-center text-[10px] text-green-200 truncate"
-                  >
-                    {days === 7
-                      ? new Date(`${t.date}T00:00:00`).toLocaleDateString(undefined, {
-                          weekday: 'short',
-                        })
-                      : i % 5 === 0 || i === trend.length - 1
-                      ? fmtDay(t.date)
-                      : ''}
-                  </span>
-                ))}
+              <div className="flex gap-1.5 mt-1.5">
+                {trend.map((t, i) => {
+                  const isToday = t.date === today
+                  return (
+                    <span
+                      key={t.date}
+                      className={`flex-1 min-w-0 text-center text-[10px] truncate ${
+                        isToday ? 'font-bold text-green-300' : 'text-green-200/85'
+                      }`}
+                    >
+                      {showBarLabels
+                        ? isToday
+                          ? 'Today'
+                          : fmtDay(t.date)
+                        : i % 5 === 0 || i === trend.length - 1
+                        ? fmtDay(t.date)
+                        : ''}
+                    </span>
+                  )
+                })}
               </div>
 
-              <div className="flex flex-wrap gap-x-6 gap-y-1 mt-3 pt-2.5 border-t border-green-800 text-xs">
-                <p>
-                  <span className="text-green-300">Revenue: </span>
-                  <span className="font-semibold">{money(totalRevenue)}</span>
-                </p>
-                <p>
-                  <span className="text-green-300">Bookings: </span>
-                  <span className="font-semibold">{totalBookings}</span>
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-2.5 border-t border-green-800/80 text-xs">
+                <div className="flex flex-wrap gap-x-5 gap-y-1">
+                  <p>
+                    <span className="text-green-300">
+                      {rangeMode === 'next7' ? 'Scheduled revenue: ' : 'Revenue: '}
+                    </span>
+                    <span className="font-bold text-white">{money(totalRevenue)}</span>
+                  </p>
+                  <p>
+                    <span className="text-green-300">Bookings: </span>
+                    <span className="font-bold text-white">{totalBookings}</span>
+                  </p>
+                </div>
+
+                {rangeMode === 'next7' && (
+                  <div className="flex items-center gap-3 text-[11px] text-green-200/80">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-2 w-2 rounded-full bg-green-300" /> Today
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-2 w-2 rounded-full bg-sky-400" /> Upcoming
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Right Column: Courts + Quick Actions */}
-            <div className="space-y-4">
+            <div style={{ animationDelay: '260ms' }} className="dash-rise space-y-4">
               <section className={card}>
-                <h2 className="text-sm font-bold text-green-300 mb-2.5">Courts</h2>
+                <div className="flex items-center justify-between mb-2.5">
+                  <h2 className="text-sm font-bold text-green-300">Courts</h2>
+                  <Link
+                    to="/admin/courts"
+                    className="group inline-flex items-center gap-1 text-xs text-green-200 hover:text-white transition"
+                  >
+                    Manage
+                    <ArrowUpRight
+                      size={13}
+                      className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+                    />
+                  </Link>
+                </div>
                 <div className="space-y-1.5 text-xs">
                   {[
                     ['available', 'Available', 'bg-green-400'],
@@ -347,13 +520,13 @@ export default function AdminDashboard() {
                   ].map(([k, l, dot]) => (
                     <div
                       key={k}
-                      className="flex items-center justify-between py-1 px-2.5 rounded-lg bg-green-800/50 border border-green-800"
+                      className="flex items-center justify-between py-1.5 px-3 rounded-xl bg-green-950/60 border border-green-800/80 hover:border-green-700 transition-colors"
                     >
-                      <span className="flex items-center gap-2">
+                      <span className="flex items-center gap-2 text-green-100">
                         <span className={`h-2 w-2 rounded-full ${dot}`} />
                         {l}
                       </span>
-                      <span className="font-semibold bg-green-800 text-green-200 px-2 py-0.5 rounded-full text-[11px]">
+                      <span className="font-bold bg-green-900 text-green-200 border border-green-800 px-2.5 py-0.5 rounded-full text-[11px]">
                         {data.courts[k]}
                       </span>
                     </div>
@@ -363,35 +536,47 @@ export default function AdminDashboard() {
 
               <section className={card}>
                 <h2 className="text-sm font-bold text-green-300 mb-2.5">Quick actions</h2>
-                <div className="grid gap-1.5 text-xs">
+                <div className="grid gap-1.5 text-xs font-medium">
                   <Link
                     to="/admin/bookings?tab=pending"
-                    className="group flex items-center justify-between rounded-lg bg-green-800/40 border border-green-700 px-3 py-2 hover:bg-green-300 hover:text-green-950 hover:border-green-300 transition"
+                    className="group flex items-center justify-between rounded-xl bg-green-950/60 border border-green-800 px-3.5 py-2.5 hover:bg-green-300 hover:text-green-950 hover:border-green-300 transition-colors duration-150"
                   >
                     <span>Review pending bookings</span>
-                    <ChevronRight size={14} className="text-green-300 group-hover:text-green-950" />
+                    <ChevronRight
+                      size={14}
+                      className="text-green-400 group-hover:text-green-950 group-hover:translate-x-0.5 transition-transform"
+                    />
                   </Link>
                   <Link
                     to="/admin/courts"
-                    className="group flex items-center justify-between rounded-lg bg-green-800/40 border border-green-700 px-3 py-2 hover:bg-green-300 hover:text-green-950 hover:border-green-300 transition"
+                    className="group flex items-center justify-between rounded-xl bg-green-950/60 border border-green-800 px-3.5 py-2.5 hover:bg-green-300 hover:text-green-950 hover:border-green-300 transition-colors duration-150"
                   >
                     <span>Manage courts</span>
-                    <ChevronRight size={14} className="text-green-300 group-hover:text-green-950" />
+                    <ChevronRight
+                      size={14}
+                      className="text-green-400 group-hover:text-green-950 group-hover:translate-x-0.5 transition-transform"
+                    />
                   </Link>
                   <Link
                     to="/admin/schedule"
-                    className="group flex items-center justify-between rounded-lg bg-green-800/40 border border-green-700 px-3 py-2 hover:bg-green-300 hover:text-green-950 hover:border-green-300 transition"
+                    className="group flex items-center justify-between rounded-xl bg-green-950/60 border border-green-800 px-3.5 py-2.5 hover:bg-green-300 hover:text-green-950 hover:border-green-300 transition-colors duration-150"
                   >
                     <span>Edit schedule</span>
-                    <ChevronRight size={14} className="text-green-300 group-hover:text-green-950" />
+                    <ChevronRight
+                      size={14}
+                      className="text-green-400 group-hover:text-green-950 group-hover:translate-x-0.5 transition-transform"
+                    />
                   </Link>
                   {c.pending_admins > 0 && (
                     <Link
                       to="/admin/admins"
-                      className="group flex items-center justify-between rounded-lg border border-yellow-400/70 text-yellow-200 px-3 py-2 hover:bg-yellow-400 hover:text-green-950 transition"
+                      className="group flex items-center justify-between rounded-xl border border-yellow-400/70 bg-yellow-400/10 text-yellow-200 px-3.5 py-2.5 hover:bg-yellow-400 hover:text-green-950 transition-colors duration-150"
                     >
                       <span>Admin requests ({c.pending_admins})</span>
-                      <ChevronRight size={14} />
+                      <ChevronRight
+                        size={14}
+                        className="group-hover:translate-x-0.5 transition-transform"
+                      />
                     </Link>
                   )}
                 </div>
@@ -406,6 +591,7 @@ export default function AdminDashboard() {
               link="/admin/bookings"
               isEmpty={data.today.length === 0}
               empty="No bookings for today."
+              delay={310}
             >
               {data.today.map((b) => (
                 <BookingRow key={b.id} b={b} />
@@ -418,6 +604,7 @@ export default function AdminDashboard() {
               linkLabel="Review"
               isEmpty={data.pending.length === 0}
               empty="No pending bookings. You are all caught up!"
+              delay={350}
             >
               {data.pending.map((b) => (
                 <BookingRow key={b.id} b={b} showDate />
@@ -430,6 +617,7 @@ export default function AdminDashboard() {
             link="/admin/bookings"
             isEmpty={data.recent.length === 0}
             empty="No bookings yet."
+            delay={390}
           >
             {data.recent.map((b) => (
               <BookingRow key={b.id} b={b} showDate />

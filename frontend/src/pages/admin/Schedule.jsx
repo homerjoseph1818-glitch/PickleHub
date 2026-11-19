@@ -270,13 +270,13 @@ export default function Schedule() {
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Schedule Management</h1>
-        <p className="text-gray-600 text-sm">Set opening hours and block dates for each court</p>
+        <p className="text-gray-900 text-sm">Set opening hours and block dates for each court</p>
       </div>
 
       {/* Global Booking Rules */}
       <BookingRules />
 
-      {loading && <p className="text-gray-600 text-sm">Loading...</p>}
+      {loading && <p className="text-gray-900 text-sm">Loading...</p>}
 
       {!loading && courts.length === 0 && (
         <div className="bg-green-900 text-white border border-green-800 rounded-2xl p-6 text-sm shadow-lg">

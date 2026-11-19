@@ -291,7 +291,7 @@ export default function ActivityLogs() {
       <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Activity Logs</h1>
-          <p className="text-gray-600 text-sm">
+          <p className="text-gray-900 text-sm">
             {isSuper
               ? 'A read-only audit trail of everything that happens in the system'
               : 'A read-only record of your activity and customer bookings'}
@@ -455,7 +455,7 @@ export default function ActivityLogs() {
       {error && (
         <p className="bg-red-100 text-red-700 border border-red-300 p-3 rounded-lg mb-4">{error}</p>
       )}
-      {loading && rows.length === 0 && <p className="text-gray-600">Loading...</p>}
+      {loading && rows.length === 0 && <p className="text-gray-900">Loading...</p>}
       {!loading && !error && rows.length === 0 && (
         <p className="text-green-800">
           {hasFilters ? 'No activity matches your filters.' : 'No activity recorded yet.'}
