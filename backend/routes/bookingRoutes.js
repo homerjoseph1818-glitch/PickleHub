@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { verifyToken, requireAdmin } from '../middleware/auth.js'
 import { uploadReceipt } from '../middleware/upload.js'
 import {
-  getAvailability, getRentals, quoteBooking, createBooking,
+  getAvailability, getRentals, quoteBooking, createBooking, lockSlot, releaseLock,
 } from '../controllers/bookingController.js'
 import {
   listAllBookings, getBookingDetail, updateBookingStatus,
@@ -21,6 +21,8 @@ router.use(verifyToken)
 router.get('/availability', getAvailability)
 router.get('/rentals', getRentals)
 router.post('/quote', quoteBooking)
+router.post('/lock', requireCustomer, lockSlot)
+router.delete('/lock/:id', requireCustomer, releaseLock)
 router.post('/', requireCustomer, uploadReceipt.single('receipt'), createBooking)
 router.get('/mine', requireCustomer, listMine)
 router.patch('/:id/cancel', requireCustomer, cancelMine)

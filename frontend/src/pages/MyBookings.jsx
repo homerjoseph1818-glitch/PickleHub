@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowUpRight, Calendar, CalendarX, Clock, CreditCard, Hash,
-  Info, Search, SlidersHorizontal, X,
+  ArrowUpRight, Calendar, CalendarX, Clock, CreditCard, Download,
+  ExternalLink, Hash, Info, MapPin, Search, SlidersHorizontal, X,
 } from 'lucide-react'
 import api from '../services/api'
+import { downloadBookingReceipt } from '../utils/downloadReceipt'
 
 const MODES = {
   active: {
@@ -60,7 +61,6 @@ const SORTERS = {
     a.booking_date.localeCompare(b.booking_date) || a.start_time.localeCompare(b.start_time),
 }
 
-// approved na nagsimula na = ongoing (hanggang i-mark na completed ng admin)
 const phaseOf = (b, now) =>
   b.status === 'approved' && new Date(`${b.booking_date}T${b.start_time}:00`) <= now
     ? 'ongoing'
@@ -89,6 +89,7 @@ export default function MyBookings({ mode = 'active' }) {
   const cfg = MODES[mode]
 
   const [bookings, setBookings] = useState([])
+  const [venue, setVenue] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('all')
@@ -99,8 +100,12 @@ export default function MyBookings({ mode = 'active' }) {
 
   const load = async () => {
     try {
-      const { data } = await api.get('/bookings/mine')
-      setBookings(data)
+      const [bRes, vRes] = await Promise.all([
+        api.get('/bookings/mine'),
+        api.get('/settings/location').catch(() => ({ data: null })),
+      ])
+      setBookings(bRes.data)
+      setVenue(vRes.data)
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to load bookings')
     } finally {
@@ -112,7 +117,6 @@ export default function MyBookings({ mode = 'active' }) {
     load()
   }, [])
 
-  // Reset active tab when switching between Reservations & Booking History
   useEffect(() => {
     setTab('all')
   }, [mode])
@@ -148,9 +152,14 @@ export default function MyBookings({ mode = 'active' }) {
     )
     .sort(SORTERS[sort])
 
+  const mapQuery =
+    venue?.lat != null && venue?.lng != null ? `${venue.lat},${venue.lng}` : venue?.address || ''
+  const mapUrl = mapQuery
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`
+    : ''
+
   return (
     <div className="max-w-6xl mx-auto">
-      {/* Header */}
       <div className="mb-6">
         <p className="text-xs font-bold uppercase tracking-widest text-green-950/75 mb-1">
           {cfg.eyebrow}
@@ -163,7 +172,6 @@ export default function MyBookings({ mode = 'active' }) {
 
       {/* Filter Tabs & Search/Sort Toolbar */}
       <div className="space-y-3 mb-6">
-        {/* Status Pills (Full wrap, no scrollbar) */}
         <div className="flex flex-wrap items-center gap-2">
           {tabs.map((t) => {
             const active = tab === t
@@ -183,7 +191,6 @@ export default function MyBookings({ mode = 'active' }) {
           })}
         </div>
 
-        {/* Search & Sort Controls */}
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search
@@ -231,7 +238,6 @@ export default function MyBookings({ mode = 'active' }) {
       )}
       {loading && <p className="text-green-950 font-medium text-base">Loading...</p>}
 
-      {/* Empty State Card */}
       {!loading && !error && shown.length === 0 && (
         <div className="bg-green-900 text-white border border-green-500/30 rounded-2xl p-12 text-center shadow-xl">
           <div className="mx-auto h-14 w-14 rounded-2xl bg-green-950 border border-green-500/30 text-green-400 flex items-center justify-center mb-4">
@@ -272,7 +278,6 @@ export default function MyBookings({ mode = 'active' }) {
               key={b.id}
               className="bg-green-900 text-white border border-green-500/30 hover:border-green-400/60 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl transition"
             >
-              {/* Top Row: Court Name + Reference + Status */}
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
@@ -290,7 +295,6 @@ export default function MyBookings({ mode = 'active' }) {
                 </span>
               </div>
 
-              {/* 4-Column Metadata Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-green-950/75 border border-green-500/20 rounded-xl p-4 text-sm sm:text-base">
                 <div>
                   <p className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-green-300/80 mb-1">
@@ -351,9 +355,9 @@ export default function MyBookings({ mode = 'active' }) {
                 </p>
               )}
 
-              {/* Expandable Price Breakdown & Receipt */}
+              {/* Expandable Price Breakdown, Venue Location & Downloadable Receipt */}
               {open && (
-                <div className="bg-green-950/80 border border-green-500/25 rounded-xl p-4 sm:p-5 space-y-2.5 text-sm sm:text-base">
+                <div className="bg-green-950/80 border border-green-500/25 rounded-xl p-4 sm:p-5 space-y-3 text-sm sm:text-base">
                   <div className="flex justify-between gap-3">
                     <span className="text-green-200">Court Fee</span>
                     <span className="font-medium">{money(courtAmount)}</span>
@@ -377,9 +381,45 @@ export default function MyBookings({ mode = 'active' }) {
                     <span>Total Paid / Due</span>
                     <span>{money(b.total_amount)}</span>
                   </div>
-                  <p className="text-xs text-green-300/80 pt-1">
-                    Booked on {fmtDateTime(b.created_at)}
-                  </p>
+
+                  {/* Venue Location Box */}
+                  {(venue?.name || venue?.address) && (
+                    <div className="bg-green-900/70 border border-green-500/25 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-300">
+                          <MapPin size={13} className="text-green-400" /> Venue Location
+                        </p>
+                        <p className="font-semibold text-white">{venue.name || 'PickleHub'}</p>
+                        {venue.address && <p className="text-xs sm:text-sm text-green-100/90">{venue.address}</p>}
+                        {venue.note && <p className="text-xs text-green-300">{venue.note}</p>}
+                      </div>
+                      {mapUrl && (
+                        <a
+                          href={mapUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-green-500/40 px-3.5 py-2 text-xs font-semibold text-green-100 hover:bg-green-800 shrink-0 transition"
+                        >
+                          Open in Maps
+                          <ExternalLink size={13} />
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <p className="text-xs text-green-300/80">
+                      Booked on {fmtDateTime(b.created_at)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => downloadBookingReceipt(b, venue)}
+                      className="inline-flex items-center gap-2 rounded-xl bg-green-500 hover:bg-green-400 text-green-950 font-bold text-xs sm:text-sm px-4 py-2 transition shadow-sm"
+                    >
+                      <Download size={15} />
+                      Download Receipt (PNG)
+                    </button>
+                  </div>
 
                   {b.payment_receipt && (
                     <a
@@ -401,7 +441,6 @@ export default function MyBookings({ mode = 'active' }) {
                 </div>
               )}
 
-              {/* Action Buttons */}
               <div className="flex flex-wrap gap-3 pt-1">
                 <button
                   onClick={() => setOpenId(open ? null : b.id)}

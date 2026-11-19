@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Check, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Clock, Download, MapPin, Minus, Plus } from 'lucide-react'
 import api from '../services/api'
+import { downloadBookingReceipt } from '../utils/downloadReceipt'
 
 const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const toTime = (m) =>
@@ -15,20 +16,25 @@ const fmtDate = (s) =>
   new Date(`${s}T00:00:00`).toLocaleDateString(undefined, {
     weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
   })
+const fmtCountdown = (sec) => {
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
 
 const STEPS = ['Date & time', 'Rentals', 'Review & pay']
 
-const card = 'bg-green-900 text-white border border-green-800 rounded-2xl p-4 sm:p-6'
+const card = 'bg-green-900 text-white border border-green-500/30 rounded-2xl p-5 sm:p-6 shadow-xl'
 const inputClass =
-  'rounded-lg p-2.5 text-base bg-green-950 text-white placeholder-green-300 border border-green-700 focus:outline-none focus:border-green-400 [color-scheme:dark]'
+  'rounded-xl p-2.5 text-base bg-green-950 text-white placeholder-green-300/60 border border-green-500/30 focus:outline-none focus:border-green-400 [color-scheme:dark]'
 const primaryBtn =
-  'bg-green-500 hover:bg-green-400 text-green-950 font-semibold rounded-lg px-6 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed transition'
+  'bg-green-500 hover:bg-green-400 text-green-950 font-bold rounded-xl px-6 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm'
 const ghostBtn =
-  'border border-green-700 text-green-100 hover:bg-green-800 rounded-lg px-6 py-2.5 transition'
+  'border border-green-500/40 text-green-100 hover:bg-green-800 rounded-xl px-6 py-2.5 font-semibold transition'
 const stepBtn =
-  'h-9 w-9 rounded-lg border border-green-600 flex items-center justify-center hover:bg-green-800 disabled:opacity-30 disabled:cursor-not-allowed transition'
+  'h-9 w-9 rounded-lg border border-green-500/40 flex items-center justify-center hover:bg-green-800 disabled:opacity-30 disabled:cursor-not-allowed transition'
 const arrowBtn =
-  'h-10 w-10 shrink-0 rounded-full border border-green-600 flex items-center justify-center text-green-100 hover:bg-green-800 transition'
+  'h-10 w-10 shrink-0 rounded-full border border-green-500/40 flex items-center justify-center text-green-100 hover:bg-green-800 transition'
 
 export default function Booking() {
   const { courtId } = useParams()
@@ -39,7 +45,14 @@ export default function Booking() {
   const [courts, setCourts] = useState([])
   const [courtsLoaded, setCourtsLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [venue, setVenue] = useState(null)
   const [step, setStep] = useState(1)
+
+  // 10-minute slot lock state
+  const [lockId, setLockId] = useState(null)
+  const [lockExpiresAt, setLockExpiresAt] = useState(null)
+  const [secondsLeft, setSecondsLeft] = useState(0)
+  const [locking, setLocking] = useState(false)
 
   // step 1
   const [date, setDate] = useState(today)
@@ -75,7 +88,6 @@ export default function Booking() {
   const maxH = avail?.max_hours || 4
   const end = start ? toTime(toMin(start) + hours * 60) : ''
 
-  // ilang magkakasunod na bakanteng oras mula sa isang simula
   const consecutiveFrom = (startTime) => {
     const idx = slots.findIndex((x) => x.start === startTime)
     let n = 0
@@ -88,7 +100,6 @@ export default function Booking() {
     (_, i) => i + 1
   )
 
-  // para sa arrows ng court card (available lang)
   const usable = courts.filter((c) => c.status === 'available')
   const courtIdx = usable.findIndex((c) => String(c.id) === String(courtId))
   const canSwitch = usable.length > 1 || (usable.length === 1 && courtIdx === -1)
@@ -97,12 +108,56 @@ export default function Booking() {
     .filter(([, q]) => q > 0)
     .map(([id, q]) => ({ item_id: Number(id), quantity: q }))
 
-  // mga paraan ng bayad na pwedeng piliin ng customer
   const gcashReady = !!(pay.gcash_qr || pay.gcash_number)
   const methods = [
     ...(gcashReady ? [{ key: 'gcash', label: 'GCash' }] : []),
     ...(pay.cash_enabled ? [{ key: 'cash', label: 'Cash' }] : []),
   ]
+
+  const clearLock = async (idToRelease = lockId) => {
+    setLockId(null)
+    setLockExpiresAt(null)
+    setSecondsLeft(0)
+    if (idToRelease) {
+      api.delete(`/bookings/lock/${idToRelease}`).catch(() => {})
+    }
+  }
+
+  // Kapag silent = true, mag-a-update nang hindi nag-bli-blink ang slot grid
+  const fetchAvailability = (targetDate = date, silent = false) => {
+    if (!silent) {
+      setAvailLoading(true)
+      setAvail(null)
+    }
+    api
+      .get('/bookings/availability', { params: { court_id: courtId, date: targetDate } })
+      .then(({ data }) => {
+        setAvail(data)
+        if (silent && start && data?.slots) {
+          const startM = toMin(start)
+          const endM = startM + hours * 60
+          const conflict = data.slots.some(
+            (s) => toMin(s.start) >= startM && toMin(s.start) < endM && !s.available
+          )
+          if (conflict) {
+            setStart('')
+            setSlotHint('One of your selected slots was just reserved by another customer.')
+          }
+        }
+      })
+      .catch((err) => {
+        if (!silent) {
+          setAvail({
+            open: false,
+            reason: err.response?.data?.message || 'Failed to load times',
+            slots: [],
+          })
+        }
+      })
+      .finally(() => {
+        if (!silent) setAvailLoading(false)
+      })
+  }
 
   const copyNumber = async () => {
     try {
@@ -110,7 +165,7 @@ export default function Booking() {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
-      /* hindi supported sa ibang browser */
+      /* ignore */
     }
   }
 
@@ -121,7 +176,6 @@ export default function Booking() {
     setPromoError('')
   }
 
-  // kunin ang payment settings (at ayusin ang napiling method kung hindi na valid)
   const loadPayment = () =>
     api
       .get('/settings/payment')
@@ -136,7 +190,6 @@ export default function Booking() {
       })
       .catch(() => {})
 
-  // courts at payment details
   useEffect(() => {
     api
       .get('/courts')
@@ -144,31 +197,67 @@ export default function Booking() {
       .catch((err) => setLoadError(err.response?.data?.message || 'Failed to load courts'))
       .finally(() => setCourtsLoaded(true))
 
+    api
+      .get('/settings/location')
+      .then(({ data }) => setVenue(data))
+      .catch(() => {})
+
     loadPayment()
   }, [])
 
-  // bakanteng oras tuwing magpapalit ng court o petsa
+  // Release lock if user leaves the page before submitting
+  useEffect(() => {
+    return () => {
+      if (lockId && !done) {
+        api.delete(`/bookings/lock/${lockId}`).catch(() => {})
+      }
+    }
+  }, [lockId, done])
+
+  // Live background polling tuwing 2 segundo sa Step 1 para makita agad ang yellow locked slots nang walang refresh
+  useEffect(() => {
+    if (step !== 1 || !date || !courtId || done) return
+    const poll = setInterval(() => {
+      fetchAvailability(date, true)
+    }, 2000)
+
+    const onFocus = () => fetchAvailability(date, true)
+    window.addEventListener('focus', onFocus)
+
+    return () => {
+      clearInterval(poll)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [step, courtId, date, start, hours, done])
+
+  // Countdown timer for active 10-minute hold
+  useEffect(() => {
+    if (!lockExpiresAt || done) return
+    const tick = () => {
+      const diff = Math.max(0, Math.ceil((lockExpiresAt - Date.now()) / 1000))
+      setSecondsLeft(diff)
+      if (diff === 0) {
+        clearLock()
+        setStart('')
+        setStep(1)
+        setSlotHint('Your 10-minute slot reservation expired. Please select a time slot again.')
+        fetchAvailability(date)
+      }
+    }
+    tick()
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [lockExpiresAt, done])
+
   useEffect(() => {
     if (!date) return
-    setAvailLoading(true)
-    setAvail(null)
+    clearLock()
     setStart('')
     setSlotHint('')
     resetChoices()
-    api
-      .get('/bookings/availability', { params: { court_id: courtId, date } })
-      .then(({ data }) => setAvail(data))
-      .catch((err) =>
-        setAvail({
-          open: false,
-          reason: err.response?.data?.message || 'Failed to load times',
-          slots: [],
-        })
-      )
-      .finally(() => setAvailLoading(false))
+    fetchAvailability(date)
   }, [courtId, date])
 
-  // rentals pagpasok sa step 2
   useEffect(() => {
     if (step !== 2) return
     api
@@ -184,9 +273,9 @@ export default function Booking() {
     end_time: end,
     rentals: rentalsPayload,
     promo_code: code,
+    lock_id: lockId,
   })
 
-  // presyo at payment settings pagpasok sa step 3
   useEffect(() => {
     if (step !== 3) return
     loadPayment()
@@ -225,7 +314,7 @@ export default function Booking() {
     if (touchX.current === null) return
     const dx = e.changedTouches[0].clientX - touchX.current
     touchX.current = null
-    if (Math.abs(dx) > 50) goCourt(dx < 0 ? 1 : -1) // swipe pakaliwa = susunod
+    if (Math.abs(dx) > 50) goCourt(dx < 0 ? 1 : -1)
   }
 
   /* ---------- oras ---------- */
@@ -235,7 +324,6 @@ export default function Booking() {
     resetChoices()
   }
 
-  // bagong simula: gagamitin ang napiling Hours
   const startRange = (slot) => {
     const free = consecutiveFrom(slot.start)
     const h = Math.max(1, Math.min(hours, free))
@@ -263,14 +351,12 @@ export default function Booking() {
     const startM = toMin(start)
     const endM = startM + hours * 60
 
-    // naka-select na: tanggalin
     if (m >= startM && m < endM) {
       if (hours === 1) return setRange('', 1)
       if (m === startM) return setRange(toTime(startM + 60), hours - 1)
-      return setRange(start, (m - startM) / 60) // gitna o dulo: alisin ito at ang kasunod
+      return setRange(start, (m - startM) / 60)
     }
 
-    // katabi: dagdagan
     if (m === endM || m === startM - 60) {
       if (hours + 1 > maxH) {
         setSlotHint(`Maximum of ${maxH} hours per booking.`)
@@ -279,8 +365,36 @@ export default function Booking() {
       return setRange(m === endM ? start : slot.start, hours + 1)
     }
 
-    // malayo: bagong pili
     startRange(slot)
+  }
+
+  // Lock slot for 10 minutes before advancing to Step 2
+  const handleProceedToRentals = async () => {
+    setSlotHint('')
+    setLocking(true)
+    try {
+      const { data } = await api.post('/bookings/lock', {
+        court_id: Number(courtId),
+        booking_date: date,
+        start_time: start,
+        end_time: end,
+      })
+      setLockId(data.lock_id)
+      setLockExpiresAt(Date.now() + (data.expires_in_seconds || 600) * 1000)
+      setSecondsLeft(data.expires_in_seconds || 600)
+      setStep(2)
+    } catch (err) {
+      setSlotHint(err.response?.data?.message || 'Could not hold this slot. Please try another.')
+      fetchAvailability(date)
+    } finally {
+      setLocking(false)
+    }
+  }
+
+  const handleBackToStep1 = async () => {
+    await clearLock()
+    setStep(1)
+    fetchAvailability(date)
   }
 
   const changeQty = (item, delta) =>
@@ -339,14 +453,17 @@ export default function Booking() {
     body.append('payment_method', method)
     body.append('promo_code', promoCode)
     body.append('rentals', JSON.stringify(rentalsPayload))
+    if (lockId) body.append('lock_id', lockId)
     if (method === 'gcash' && receipt) body.append('receipt', receipt)
 
     try {
       const { data } = await api.post('/bookings', body)
+      setLockId(null)
+      setLockExpiresAt(null)
       setDone(data)
     } catch (err) {
       setSubmitError(err.response?.data?.message || 'Cannot connect to server')
-      loadPayment() // baka nagbago ang payment settings
+      loadPayment()
     } finally {
       setSubmitting(false)
     }
@@ -366,8 +483,22 @@ export default function Booking() {
 
   /* ---------- tapos na ---------- */
   if (done) {
+    const receiptData = {
+      reference_no: done.reference_no,
+      court_name: court.name,
+      booking_date: date,
+      start_time: start,
+      end_time: end,
+      payment_method: method,
+      payment_status: method === 'gcash' ? 'pending' : 'unpaid',
+      status: 'pending',
+      rentals: quote?.rentals || [],
+      discount_amount: quote?.discount || 0,
+      total_amount: done.total_amount,
+    }
+
     return (
-      <div className={`${card} max-w-md mx-auto text-center space-y-3`}>
+      <div className={`${card} max-w-lg mx-auto text-center space-y-4`}>
         <div className="mx-auto h-14 w-14 rounded-full bg-green-500 text-green-950 flex items-center justify-center">
           <Check size={30} />
         </div>
@@ -378,10 +509,31 @@ export default function Booking() {
           Total: {money(done.total_amount)}. Your booking is pending until an admin{' '}
           {method === 'gcash' ? 'verifies your payment' : 'confirms it'}.
         </p>
-        <Link to="/reservations" className={`block ${primaryBtn}`}>
+
+        {(venue?.name || venue?.address) && (
+          <div className="bg-green-950 border border-green-500/25 rounded-xl p-4 text-left space-y-1">
+            <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-300">
+              <MapPin size={13} className="text-green-400" /> Venue Location
+            </p>
+            <p className="font-bold text-white">{venue.name || 'PickleHub'}</p>
+            {venue.address && <p className="text-xs text-green-100">{venue.address}</p>}
+            {venue.note && <p className="text-xs text-green-300">{venue.note}</p>}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => downloadBookingReceipt(receiptData, venue)}
+          className={`w-full inline-flex items-center justify-center gap-2 ${primaryBtn}`}
+        >
+          <Download size={18} />
+          Download Receipt (PNG)
+        </button>
+
+        <Link to="/reservations" className={`block ${ghostBtn}`}>
           View my reservations
         </Link>
-        <Link to="/book" className={`block ${ghostBtn}`}>
+        <Link to="/book" className="block text-sm text-green-300 hover:underline pt-1">
           Back to courts
         </Link>
       </div>
@@ -392,11 +544,11 @@ export default function Booking() {
 
   return (
     <div className="max-w-3xl mx-auto">
-      <Link to="/book" className="text-sm text-green-900 hover:underline">
+      <Link to="/book" className="text-sm font-semibold text-green-950 hover:underline">
         ← Back to courts
       </Link>
 
-      {/* court card (may arrows at swipe sa step 1) */}
+      {/* court card */}
       <div
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
@@ -410,9 +562,9 @@ export default function Booking() {
 
         <div className="flex flex-1 min-w-0 items-center gap-4">
           {court.image ? (
-            <img src={`/uploads/${court.image}`} alt={court.name} className="h-20 w-28 rounded-lg object-cover shrink-0" />
+            <img src={`/uploads/${court.image}`} alt={court.name} className="h-20 w-28 rounded-xl object-cover shrink-0 border border-green-500/20" />
           ) : (
-            <div className="h-20 w-28 rounded-lg bg-green-800 shrink-0" />
+            <div className="h-20 w-28 rounded-xl bg-green-950 shrink-0" />
           )}
           <div className="min-w-0">
             <h1 className="text-xl font-bold truncate">{court.name}</h1>
@@ -440,12 +592,12 @@ export default function Booking() {
         {STEPS.map((label, i) => (
           <div
             key={label}
-            className={`flex-1 text-center text-xs sm:text-sm rounded-lg py-2 font-medium ${
+            className={`flex-1 text-center text-xs sm:text-sm rounded-xl py-2.5 font-semibold border transition ${
               step === i + 1
-                ? 'bg-green-900 text-white'
+                ? 'bg-green-900 text-white border-green-500/40 shadow-sm'
                 : step > i + 1
-                ? 'bg-green-500 text-green-950'
-                : 'bg-white/70 text-green-900'
+                ? 'bg-green-500 text-green-950 border-green-500'
+                : 'bg-green-900/15 text-green-950 border-green-950/15'
             }`}
           >
             {i + 1}. {label}
@@ -453,27 +605,46 @@ export default function Booking() {
         ))}
       </div>
 
+      {/* Live 10-Minute Lock Countdown Banner (Steps 2 & 3) */}
+      {step > 1 && lockId && (
+        <div
+          className={`mb-5 rounded-xl px-4 py-3 border flex items-center justify-between gap-3 text-sm font-medium shadow-md ${
+            secondsLeft <= 60
+              ? 'bg-red-950/90 text-red-100 border-red-400/50'
+              : 'bg-green-900 text-green-100 border-green-500/40'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Clock size={16} className={secondsLeft <= 60 ? 'text-red-400 animate-pulse' : 'text-green-400'} />
+            Slot temporarily reserved for you while checking out
+          </span>
+          <span className="font-mono font-bold text-base px-2.5 py-0.5 rounded-lg bg-green-950 text-green-300 border border-green-500/30">
+            {fmtCountdown(secondsLeft)}
+          </span>
+        </div>
+      )}
+
       {/* ---------- STEP 1 ---------- */}
       {step === 1 && (
         <section className={card}>
           <div className="flex flex-wrap items-end gap-4">
-            <label className="block text-xs text-green-200">
+            <label className="block text-xs font-bold uppercase tracking-wider text-green-300">
               Date
               <input
                 type="date"
                 min={today}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className={`${inputClass} mt-1 block`}
+                className={`${inputClass} mt-1.5 block font-normal`}
               />
             </label>
 
-            <label className="block text-xs text-green-200">
+            <label className="block text-xs font-bold uppercase tracking-wider text-green-300">
               Hours
               <select
                 value={hours}
                 onChange={(e) => changeHours(Number(e.target.value))}
-                className={`${inputClass} mt-1 block`}
+                className={`${inputClass} mt-1.5 block font-normal`}
               >
                 {hourOptions.map((h) => (
                   <option key={h} value={h}>
@@ -488,7 +659,7 @@ export default function Booking() {
             {availLoading && <p className="text-green-200 text-sm">Loading times...</p>}
 
             {!availLoading && avail && !avail.open && (
-              <p className="bg-yellow-400/20 text-yellow-200 border border-yellow-400/40 rounded-lg p-3 text-sm">
+              <p className="bg-yellow-400/20 text-yellow-200 border border-yellow-400/40 rounded-xl p-3.5 text-sm">
                 {avail.reason}
               </p>
             )}
@@ -499,8 +670,10 @@ export default function Booking() {
 
             {!availLoading && avail?.open && slots.length > 0 && (
               <>
-                <p className="text-xs text-green-200 mb-2">Pick your start time</p>
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-2">
+                  Pick your time slot
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {slots.map((s) => {
                     const inRange =
                       start &&
@@ -512,43 +685,47 @@ export default function Booking() {
                         type="button"
                         disabled={!s.available}
                         onClick={() => toggleSlot(s)}
-                        className={`rounded-lg py-2.5 text-sm font-medium border transition ${
+                        className={`rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold border transition ${
                           inRange
                             ? 'bg-green-500 text-green-950 border-green-500'
                             : s.available
-                            ? 'bg-green-950 border-green-700 hover:border-green-400'
+                            ? 'bg-green-950 border-green-500/30 hover:border-green-400'
+                            : s.locked
+                            ? 'bg-yellow-400/20 border-yellow-400/60 text-yellow-200 cursor-not-allowed'
                             : 'bg-red-500/15 border-red-500/50 text-red-300 line-through cursor-not-allowed'
                         }`}
                       >
-                        {fmt12(s.start)}
+                        {fmt12(s.start)} – {fmt12(s.end)}
                       </button>
                     )
                   })}
                 </div>
 
-                {slotHint && <p className="text-sm text-yellow-200 mt-2">{slotHint}</p>}
+                {slotHint && <p className="text-sm text-yellow-200 mt-2.5">{slotHint}</p>}
 
-                <div className="flex flex-wrap gap-4 mt-3 text-xs text-green-200">
+                <div className="flex flex-wrap gap-4 mt-3.5 text-xs text-green-200">
                   <span className="flex items-center gap-1.5">
-                    <span className="h-3 w-3 rounded bg-green-950 border border-green-700" /> Available
+                    <span className="h-3 w-3 rounded bg-green-950 border border-green-500/30" /> Available
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="h-3 w-3 rounded bg-green-500" /> Selected
                   </span>
                   <span className="flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded bg-yellow-400/25 border border-yellow-400/70" /> Held (10m)
+                  </span>
+                  <span className="flex items-center gap-1.5">
                     <span className="h-3 w-3 rounded bg-red-500/15 border border-red-500/50" /> Taken
                   </span>
                 </div>
-                <p className="text-xs text-green-200 mt-2">
-                  Choose the hours, then tap your start time. You can also tap neighboring times to add
-                  more, or tap a selected time to remove it (up to {maxH} hours).
+                <p className="text-xs text-green-200/80 mt-2">
+                  Choose the hours, then tap your start time. Selecting Next locks your slot for 10 minutes while you complete checkout.
                 </p>
               </>
             )}
           </div>
 
           {start && (
-            <div className="mt-5 bg-green-950 border border-green-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="mt-5 bg-green-950 border border-green-500/25 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm">
                 <span className="font-semibold">
                   {fmt12(start)} - {fmt12(end)}
@@ -576,8 +753,12 @@ export default function Booking() {
           )}
 
           <div className="flex justify-end mt-6">
-            <button disabled={!start} onClick={() => setStep(2)} className={primaryBtn}>
-              Next
+            <button
+              disabled={!start || locking}
+              onClick={handleProceedToRentals}
+              className={primaryBtn}
+            >
+              {locking ? 'Reserving slot...' : 'Next'}
             </button>
           </div>
         </section>
@@ -598,7 +779,7 @@ export default function Booking() {
               {rentalItems.map((i) => (
                 <div
                   key={i.id}
-                  className="flex items-center justify-between gap-3 py-3 border-t border-green-800 first:border-t-0"
+                  className="flex items-center justify-between gap-3 py-3 border-t border-green-500/20 first:border-t-0"
                 >
                   <div className="min-w-0">
                     <p className="font-medium">{i.name}</p>
@@ -632,7 +813,7 @@ export default function Booking() {
           )}
 
           <div className="flex justify-between mt-6">
-            <button onClick={() => setStep(1)} className={ghostBtn}>Back</button>
+            <button onClick={handleBackToStep1} className={ghostBtn}>Back</button>
             <button onClick={() => setStep(3)} className={primaryBtn}>Next</button>
           </div>
         </section>
@@ -649,14 +830,14 @@ export default function Booking() {
           </div>
 
           {quoteError && (
-            <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-sm p-3 rounded-lg">
+            <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-sm p-3 rounded-xl">
               {quoteError}
             </p>
           )}
           {!quote && !quoteError && <p className="text-sm text-green-200">Computing price...</p>}
 
           {quote && (
-            <div className="bg-green-950 border border-green-800 rounded-xl p-4 text-sm space-y-2">
+            <div className="bg-green-950 border border-green-500/25 rounded-xl p-4 text-sm space-y-2">
               <div className="flex justify-between gap-3">
                 <span>
                   Court · {quote.hours} hr × {money(court.hourly_rate)}
@@ -672,7 +853,7 @@ export default function Booking() {
                   <span>{money(r.amount)}</span>
                 </div>
               ))}
-              <div className="flex justify-between gap-3 border-t border-green-800 pt-2">
+              <div className="flex justify-between gap-3 border-t border-green-500/25 pt-2">
                 <span>Subtotal</span>
                 <span>{money(quote.subtotal)}</span>
               </div>
@@ -682,7 +863,7 @@ export default function Booking() {
                   <span>- {money(quote.discount)}</span>
                 </div>
               )}
-              <div className="flex justify-between gap-3 border-t border-green-800 pt-2 text-lg font-bold text-green-300">
+              <div className="flex justify-between gap-3 border-t border-green-500/25 pt-2 text-lg font-bold text-green-300">
                 <span>Total</span>
                 <span>{money(quote.total)}</span>
               </div>
@@ -691,9 +872,11 @@ export default function Booking() {
 
           {/* promo */}
           <div>
-            <p className="text-xs text-green-200 mb-1">Promo code</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-1.5">
+              Promo code
+            </p>
             {promoCode ? (
-              <div className="flex items-center justify-between gap-3 bg-green-500/20 border border-green-400/40 rounded-lg px-3 py-2 text-sm">
+              <div className="flex items-center justify-between gap-3 bg-green-500/20 border border-green-400/40 rounded-xl px-3.5 py-2.5 text-sm">
                 <span>
                   <span className="font-mono font-semibold">{promoCode}</span> applied
                 </span>
@@ -719,10 +902,12 @@ export default function Booking() {
 
           {/* payment */}
           <div>
-            <p className="text-xs text-green-200 mb-2">Payment method</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-2">
+              Payment method
+            </p>
 
             {methods.length === 0 ? (
-              <p className="bg-yellow-400/20 text-yellow-200 border border-yellow-400/40 rounded-lg p-3 text-sm">
+              <p className="bg-yellow-400/20 text-yellow-200 border border-yellow-400/40 rounded-xl p-3 text-sm">
                 No payment method is available right now. Please contact the club.
               </p>
             ) : (
@@ -732,10 +917,10 @@ export default function Booking() {
                     key={m.key}
                     type="button"
                     onClick={() => setMethod(m.key)}
-                    className={`rounded-lg py-3 font-medium border transition ${
+                    className={`rounded-xl py-3 font-semibold border transition ${
                       method === m.key
                         ? 'bg-green-500 text-green-950 border-green-500'
-                        : 'bg-green-950 border-green-700 hover:border-green-400'
+                        : 'bg-green-950 border-green-500/30 hover:border-green-400'
                     }`}
                   >
                     {m.label}
@@ -745,14 +930,14 @@ export default function Booking() {
             )}
 
             {method === 'gcash' && gcashReady && (
-              <div className="mt-4 bg-green-950 border border-green-800 rounded-xl p-4 space-y-4">
+              <div className="mt-4 bg-green-950 border border-green-500/25 rounded-xl p-4 space-y-4">
                 <div className="flex flex-col sm:flex-row gap-5">
                   {pay.gcash_qr && (
                     <div className="shrink-0 self-center sm:self-start">
                       <img
                         src={`/uploads/${pay.gcash_qr}`}
                         alt="GCash QR"
-                        className="max-h-52 w-auto max-w-full rounded-lg bg-white p-2"
+                        className="max-h-52 w-auto max-w-full rounded-xl bg-white p-2"
                       />
                     </div>
                   )}
@@ -780,7 +965,7 @@ export default function Booking() {
                           <button
                             type="button"
                             onClick={copyNumber}
-                            className="text-xs rounded border border-green-600 px-2 py-0.5 text-green-100 hover:bg-green-800"
+                            className="text-xs rounded-lg border border-green-500/40 px-2.5 py-0.5 text-green-100 hover:bg-green-800"
                           >
                             {copied ? 'Copied!' : 'Copy'}
                           </button>
@@ -794,10 +979,10 @@ export default function Booking() {
                   </div>
                 </div>
 
-                <div className="border-t border-green-800 pt-4">
+                <div className="border-t border-green-500/20 pt-4">
                   <label className="block cursor-pointer">
                     <span className="text-xs text-green-200">Payment screenshot</span>
-                    <div className="mt-1 relative h-44 border-2 border-dashed border-green-700 hover:border-green-400 rounded-xl overflow-hidden bg-green-900/50 flex items-center justify-center text-center transition">
+                    <div className="mt-1 relative h-44 border-2 border-dashed border-green-500/40 hover:border-green-400 rounded-xl overflow-hidden bg-green-900/50 flex items-center justify-center text-center transition">
                       {receiptPreview ? (
                         <>
                           <img src={receiptPreview} alt="Receipt" className="absolute inset-0 w-full h-full object-contain" />
@@ -825,14 +1010,14 @@ export default function Booking() {
             )}
 
             {method === 'cash' && (
-              <p className="mt-4 text-sm text-green-100 bg-green-950 border border-green-800 rounded-xl p-4">
+              <p className="mt-4 text-sm text-green-100 bg-green-950 border border-green-500/25 rounded-xl p-4">
                 Pay at the venue. Your booking stays pending until an admin confirms it.
               </p>
             )}
           </div>
 
           {submitError && (
-            <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-sm p-3 rounded-lg">
+            <p className="bg-red-500/20 text-red-200 border border-red-400/40 text-sm p-3 rounded-xl">
               {submitError}
             </p>
           )}

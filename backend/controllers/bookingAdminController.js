@@ -1,6 +1,7 @@
 import pool from '../config/db.js'
 import { HttpError } from '../utils/httpError.js'
 import { logActivity } from '../utils/activityLog.js'
+import { sendBookingEmail } from '../utils/mailer.js'
 
 const todayStr = () => new Date().toLocaleDateString('en-CA')
 
@@ -20,6 +21,7 @@ export const listAllBookings = async (req, res) => {
      FROM bookings b
      JOIN users u ON u.id = b.user_id
      JOIN courts c ON c.id = b.court_id
+     WHERE b.status <> 'locked'
      ORDER BY b.created_at DESC, b.id DESC
      LIMIT 500`
   )
@@ -141,5 +143,37 @@ export const updateBookingStatus = async (req, res) => {
       { previous: { payment_status: b.payment_status }, next: { payment_status: paymentStatus } }
     )
   }
+
+  // Mag-send ng email sa customer kapag na-approve o na-reject
+  if (['approve', 'reject'].includes(action)) {
+    const [[info]] = await pool.query(
+      `SELECT u.full_name, u.email, c.name AS court_name,
+              DATE_FORMAT(b.booking_date, '%Y-%m-%d') AS booking_date,
+              TIME_FORMAT(b.start_time, '%H:%i') AS start_time,
+              TIME_FORMAT(b.end_time, '%H:%i') AS end_time,
+              b.total_amount, b.payment_method, b.reference_no
+       FROM bookings b
+       JOIN users u ON u.id = b.user_id
+       JOIN courts c ON c.id = b.court_id
+       WHERE b.id = ?`,
+      [b.id]
+    )
+    if (info) {
+      sendBookingEmail({
+        to: info.email,
+        customerName: info.full_name,
+        type: action === 'approve' ? 'approved' : 'rejected',
+        referenceNo: info.reference_no,
+        courtName: info.court_name,
+        bookingDate: info.booking_date,
+        startTime: info.start_time,
+        endTime: info.end_time,
+        totalAmount: info.total_amount,
+        paymentMethod: info.payment_method,
+        adminNote: note,
+      })
+    }
+  }
+
   res.json({ message: `Booking ${rule.label}` })
 }
