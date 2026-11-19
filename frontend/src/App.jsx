@@ -21,6 +21,7 @@ import MyBookings from './pages/MyBookings'
 import Profile from './pages/Profile'
 import Reports from './pages/admin/Reports'
 import VenueLocation from './pages/admin/VenueLocation'
+import ForgotPassword from './pages/ForgotPassword'
 
 function RootRedirect() {
   const { user } = useAuth()
@@ -35,6 +36,7 @@ function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/register-admin" element={<Register admin />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
 
       {/* admin */}
       <Route
@@ -79,7 +81,7 @@ function App() {
           </ProtectedRoute>
         }
       />
-      
+
       </Route>
 
       

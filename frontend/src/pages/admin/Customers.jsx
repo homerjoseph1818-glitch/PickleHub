@@ -15,8 +15,12 @@ import {
   Hash,
   AlertCircle,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 import api from '../../services/api'
+
+const PAGE_SIZE = 10
 
 const BADGE = {
   active: 'bg-green-500 text-green-950',
@@ -47,12 +51,13 @@ export default function Customers() {
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState(null)
 
-  // filters
+  // filters & pagination
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
   const [bookingFilter, setBookingFilter] = useState('all')
   const [joined, setJoined] = useState('all')
   const [sort, setSort] = useState('newest')
+  const [page, setPage] = useState(1)
 
   // details
   const [selected, setSelected] = useState(null)
@@ -72,6 +77,10 @@ export default function Customers() {
   useEffect(() => {
     load()
   }, [])
+
+  useEffect(() => {
+    setPage(1)
+  }, [search, status, bookingFilter, joined, sort])
 
   const view = async (c) => {
     setSelected({ ...c, bookings: [] })
@@ -126,6 +135,10 @@ export default function Customers() {
     })
     .sort(SORTERS[sort])
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const paginated = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+
   const hasFilters =
     q || status !== 'all' || bookingFilter !== 'all' || joined !== 'all' || sort !== 'newest'
 
@@ -135,6 +148,7 @@ export default function Customers() {
     setBookingFilter('all')
     setJoined('all')
     setSort('newest')
+    setPage(1)
   }
 
   return (
@@ -183,7 +197,7 @@ export default function Customers() {
             )}
           </div>
 
-          {/* Filter Dropdowns (Same Row) */}
+          {/* Filter Dropdowns */}
           <div className="grid grid-cols-2 sm:grid-cols-4 xl:flex xl:items-center gap-2 shrink-0">
             <select value={status} onChange={(e) => setStatus(e.target.value)} className={selectClass}>
               <option value="all">All statuses</option>
@@ -280,7 +294,7 @@ export default function Customers() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-green-800">
-                {filtered.map((c) => (
+                {paginated.map((c) => (
                   <tr key={c.id} className="hover:bg-green-800/40 transition-colors">
                     <td className="px-4 py-3 font-medium">
                       <div className="flex items-center gap-2.5">
@@ -312,7 +326,7 @@ export default function Customers() {
                         <button
                           type="button"
                           onClick={() => view(c)}
-                          className="inline-flex items-center gap-1.5 border border-green-500 text-green-50 hover:bg-green-800 rounded-lg px-3 py-1.5 transition"
+                          className="inline-flex items-center gap-1.5 border border-green-500 text-green-50 hover:bg-green-800 rounded-lg px-3 py-1.5 transition cursor-pointer"
                         >
                           <Eye size={14} />
                           View
@@ -321,7 +335,7 @@ export default function Customers() {
                           type="button"
                           disabled={busyId === c.id}
                           onClick={() => toggleStatus(c)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition disabled:opacity-50 ${
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition disabled:opacity-50 cursor-pointer ${
                             c.status === 'active'
                               ? 'border border-red-400/70 text-red-300 hover:bg-red-500/20'
                               : 'bg-green-500 hover:bg-green-400 text-green-950 font-semibold'
@@ -342,6 +356,41 @@ export default function Customers() {
                 ))}
               </tbody>
             </table>
+          </div>
+
+          {/* Pagination Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-green-950/70 border-t border-green-800 text-sm">
+            <span className="text-green-200">
+              Showing{' '}
+              <span className="font-semibold text-white">
+                {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)}
+              </span>{' '}
+              of <span className="font-semibold text-white">{filtered.length}</span> customers
+            </span>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => p - 1)}
+                className="inline-flex items-center gap-1 rounded-lg border border-green-800 bg-green-950 hover:bg-green-900 px-3.5 py-1.5 text-green-100 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+              >
+                <ChevronLeft size={16} />
+                Prev
+              </button>
+              <span className="px-2 text-green-200">
+                Page <span className="font-semibold text-white">{safePage}</span> of {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                className="inline-flex items-center gap-1 rounded-lg border border-green-800 bg-green-950 hover:bg-green-900 px-3.5 py-1.5 text-green-100 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+              >
+                Next
+                <ChevronRight size={16} />
+              </button>
+            </div>
           </div>
         </div>
       )}

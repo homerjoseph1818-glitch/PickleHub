@@ -151,3 +151,49 @@ export const sendBookingEmail = async ({
     console.error('Failed to send booking email:', err.message)
   }
 }
+
+export const sendPasswordResetEmail = async ({ to, customerName, otp }) => {
+  if (!transporter || !to) {
+    console.log(`[DEV OTP] ${to} -> ${otp}`)
+    return
+  }
+
+  try {
+    const html = `
+      <div style="font-family:Arial,sans-serif;background:#f4f6f0;padding:24px;">
+        <div style="max-width:480px;margin:0 auto;background:#14532d;color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #166534;">
+          <div style="padding:20px 24px;background:#052e16;border-bottom:1px solid #166534;">
+            <span style="font-size:20px;font-weight:bold;color:#4ade80;">PickleHub</span>
+            <span style="float:right;background:#facc15;color:#052e16;font-size:11px;font-weight:bold;padding:4px 10px;border-radius:999px;">
+              PASSWORD RESET
+            </span>
+          </div>
+          <div style="padding:24px;">
+            <p style="margin:0 0 8px;font-size:14px;color:#bbf7d0;">Hi ${customerName},</p>
+            <h2 style="margin:0 0 12px;font-size:19px;color:#ffffff;">Your password reset code</h2>
+            <p style="margin:0 0 18px;font-size:14px;line-height:1.5;color:#dcfce7;">
+              Use the 6-digit verification code below to reset your PickleHub password. This code expires in <strong>10 minutes</strong>.
+            </p>
+            <div style="background:#052e16;border:1px solid #166534;border-radius:12px;padding:18px;text-align:center;">
+              <span style="font-family:monospace;font-size:32px;font-weight:bold;letter-spacing:8px;color:#4ade80;">
+                ${otp}
+              </span>
+            </div>
+            <p style="margin:18px 0 0;font-size:12px;color:#86efac;">
+              If you did not request a password reset, you can safely ignore this email.
+            </p>
+          </div>
+        </div>
+      </div>
+    `
+
+    await transporter.sendMail({
+      from: `"PickleHub" <${process.env.GMAIL_USER}>`,
+      to,
+      subject: `[PickleHub] Password Reset Code: ${otp}`,
+      html,
+    })
+  } catch (err) {
+    console.error('Failed to send reset email:', err.message)
+  }
+}

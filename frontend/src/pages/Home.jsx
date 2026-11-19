@@ -31,7 +31,7 @@ export default function Home() {
   const [error, setError] = useState('')
   const [venue, setVenue] = useState(null)
 
-  const today = new Date().toLocaleDateString('en-CA')
+  const now = new Date()
   const firstName = user.full_name.split(' ')[0]
 
   useEffect(() => {
@@ -49,13 +49,21 @@ export default function Home() {
       .finally(() => setLoading(false))
   }, [])
 
-  const upcoming = bookings
-    .filter((b) => ['pending', 'approved'].includes(b.status) && b.booking_date >= today)
+  // Tugma sa My Reservations: hindi pa nag-i-start ang oras (para hindi maisama ang ongoing sa Booking History)
+  const isNotStarted = (b) => new Date(`${b.booking_date}T${b.start_time}:00`) > now
+
+  const upcomingApproved = bookings.filter((b) => b.status === 'approved' && isNotStarted(b))
+
+  const next = bookings
+    .filter(
+      (b) =>
+        b.status === 'pending' ||
+        (b.status === 'approved' && isNotStarted(b))
+    )
     .sort(
       (a, b) =>
         a.booking_date.localeCompare(b.booking_date) || a.start_time.localeCompare(b.start_time)
-    )
-  const next = upcoming[0]
+    )[0]
 
   const stats = [
     {
@@ -63,18 +71,21 @@ export default function Home() {
       value: bookings.filter((b) => b.status === 'pending').length,
       icon: Hourglass,
       accent: 'text-yellow-400',
+      to: '/reservations?tab=pending',
     },
     {
       label: 'Upcoming',
-      value: bookings.filter((b) => b.status === 'approved' && b.booking_date >= today).length,
+      value: upcomingApproved.length,
       icon: CalendarCheck2,
       accent: 'text-green-400',
+      to: '/reservations?tab=approved',
     },
     {
       label: 'Completed',
       value: bookings.filter((b) => b.status === 'completed').length,
       icon: CheckCircle2,
       accent: 'text-emerald-300',
+      to: '/history?tab=completed',
     },
   ]
 
@@ -111,25 +122,30 @@ export default function Home() {
 
       {!loading && !error && (
         <>
-          {/* Stats Strip */}
+          {/* Clickable Stats Strip */}
           <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {stats.map((s) => {
               const Icon = s.icon
               return (
-                <div
+                <Link
                   key={s.label}
-                  className="bg-green-900 text-white border border-green-500/30 rounded-2xl p-5 sm:p-6 flex items-center justify-between shadow-lg"
+                  to={s.to}
+                  className="group bg-green-900 hover:bg-green-800/95 text-white border border-green-500/30 hover:border-green-400/70 rounded-2xl p-5 sm:p-6 flex items-center justify-between shadow-lg transition cursor-pointer"
                 >
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-green-300/80">
+                    <p className="text-xs font-bold uppercase tracking-wider text-green-300/80 flex items-center gap-1">
                       {s.label}
+                      <ArrowUpRight
+                        size={13}
+                        className="opacity-0 group-hover:opacity-100 transition-opacity text-green-300"
+                      />
                     </p>
                     <p className="text-3xl sm:text-4xl font-bold text-white mt-1">{s.value}</p>
                   </div>
-                  <div className="h-12 w-12 rounded-2xl bg-green-950 border border-green-500/30 flex items-center justify-center">
+                  <div className="h-12 w-12 rounded-2xl bg-green-950 border border-green-500/30 group-hover:border-green-400/60 flex items-center justify-center transition">
                     <Icon size={24} className={s.accent} />
                   </div>
-                </div>
+                </Link>
               )
             })}
           </section>
@@ -155,63 +171,68 @@ export default function Home() {
             </div>
 
             {next ? (
-              <div className="bg-green-950/75 border border-green-500/20 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <p className="text-xl font-bold text-white">{next.court_name}</p>
-                    <span
-                      className={`text-xs px-3 py-1 rounded-full font-bold capitalize ${STATUS_BADGE[next.status]}`}
-                    >
-                      {next.status}
-                    </span>
+              <Link
+                to="/reservations"
+                className="group block bg-green-950/75 hover:bg-green-950 border border-green-500/20 hover:border-green-400/60 rounded-xl p-4 sm:p-5 transition cursor-pointer"
+              >
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <p className="text-xl font-bold text-white group-hover:text-green-300 transition">
+                        {next.court_name}
+                      </p>
+                      <span
+                        className={`text-xs px-3 py-1 rounded-full font-bold capitalize ${STATUS_BADGE[next.status]}`}
+                      >
+                        {next.status}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-green-100">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Calendar size={14} className="text-green-400" />
+                        {fmtDate(next.booking_date)}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Clock size={14} className="text-green-400" />
+                        {fmt12(next.start_time)} – {fmt12(next.end_time)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono text-xs text-green-300">
+                        <Hash size={13} className="text-green-400" />
+                        {next.reference_no}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-green-100">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Calendar size={14} className="text-green-400" />
-                      {fmtDate(next.booking_date)}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Clock size={14} className="text-green-400" />
-                      {fmt12(next.start_time)} – {fmt12(next.end_time)}
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-mono text-xs text-green-300">
-                      <Hash size={13} className="text-green-400" />
-                      {next.reference_no}
+                  <div className="flex items-center justify-between md:justify-end gap-4 pt-3 md:pt-0 border-t md:border-t-0 border-green-500/20">
+                    <div className="md:text-right">
+                      <p className="text-xs uppercase tracking-wider text-green-300/75">Total</p>
+                      <p className="text-xl font-bold text-green-300">{money(next.total_amount)}</p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-xl border border-green-500/40 group-hover:bg-green-800 text-green-50 text-sm font-semibold px-4 py-2.5 transition">
+                      Details
+                      <ArrowUpRight size={15} />
                     </span>
                   </div>
                 </div>
-
-                <div className="flex items-center justify-between md:justify-end gap-4 pt-3 md:pt-0 border-t md:border-t-0 border-green-500/20">
-                  <div className="md:text-right">
-                    <p className="text-xs uppercase tracking-wider text-green-300/75">Total</p>
-                    <p className="text-xl font-bold text-green-300">{money(next.total_amount)}</p>
-                  </div>
-                  <Link
-                    to="/reservations"
-                    className="rounded-xl border border-green-500/40 text-green-50 hover:bg-green-800 text-sm font-semibold px-4 py-2.5 transition"
-                  >
-                    Details
-                  </Link>
-                </div>
-              </div>
+              </Link>
             ) : (
-              <div className="bg-green-950/60 border border-green-500/20 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <Link
+                to="/book"
+                className="group bg-green-950/60 hover:bg-green-950 border border-green-500/20 hover:border-green-400/60 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition cursor-pointer"
+              >
                 <p className="text-green-100/85 text-sm sm:text-base">
                   You have no upcoming reservations scheduled.
                 </p>
-                <Link
-                  to="/book"
-                  className="inline-flex items-center gap-1.5 text-sm font-bold text-green-300 hover:text-green-200 shrink-0"
-                >
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-green-300 group-hover:text-green-200 shrink-0">
                   Reserve a court now
                   <ArrowUpRight size={16} />
-                </Link>
-              </div>
+                </span>
+              </Link>
             )}
           </section>
 
-          {/* Available Courts Preview */}
+          {/* Clickable Available Courts Preview */}
           {availableCourts.length > 0 && (
             <section className="space-y-4">
               <div className="flex items-end justify-between gap-3">
@@ -234,16 +255,17 @@ export default function Home() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {availableCourts.map((c) => (
-                  <div
+                  <Link
                     key={c.id}
-                    className="bg-green-900 text-white border border-green-500/30 hover:border-green-400/70 rounded-2xl overflow-hidden flex flex-col shadow-xl transition"
+                    to={`/book/${c.id}`}
+                    className="group bg-green-900 text-white border border-green-500/30 hover:border-green-400/80 rounded-2xl overflow-hidden flex flex-col shadow-xl hover:-translate-y-0.5 transition cursor-pointer"
                   >
-                    <div className="relative h-48 bg-green-950 border-b border-green-500/20">
+                    <div className="relative h-48 bg-green-950 border-b border-green-500/20 overflow-hidden">
                       {c.image ? (
                         <img
                           src={`/uploads/${c.image}`}
                           alt={c.name}
-                          className="h-full w-full object-cover"
+                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       ) : (
                         <div className="h-full flex items-center justify-center text-green-300/60 text-sm">
@@ -257,7 +279,9 @@ export default function Home() {
 
                     <div className="p-5 flex-1 flex flex-col">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-xl font-bold text-white tracking-tight">{c.name}</h3>
+                        <h3 className="text-xl font-bold text-white group-hover:text-green-300 tracking-tight transition">
+                          {c.name}
+                        </h3>
                         {c.category && (
                           <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-green-950 text-green-200 border border-green-500/30 shrink-0">
                             {c.category}
@@ -279,16 +303,13 @@ export default function Home() {
                           </span>
                           <span className="text-xs text-green-200/80"> / hour</span>
                         </div>
-                        <Link
-                          to={`/book/${c.id}`}
-                          className="inline-flex items-center gap-1.5 bg-green-500 hover:bg-green-400 text-green-950 font-bold text-sm rounded-xl px-4 py-2.5 transition shadow-sm"
-                        >
+                        <span className="inline-flex items-center gap-1.5 bg-green-500 group-hover:bg-green-400 text-green-950 font-bold text-sm rounded-xl px-4 py-2.5 transition shadow-sm">
                           Book Now
                           <ArrowUpRight size={16} />
-                        </Link>
+                        </span>
                       </div>
                     </div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             </section>

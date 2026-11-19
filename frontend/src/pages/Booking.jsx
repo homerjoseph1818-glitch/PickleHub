@@ -8,7 +8,7 @@ const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const toTime = (m) =>
   `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const fmt12 = (t) => {
-  const h = Number(t.slice(0, 2))
+  const h = Number(t.slice(0, 2)) % 24
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
 const money = (n) => `₱${Number(n).toFixed(2)}`
@@ -20,6 +20,22 @@ const fmtCountdown = (sec) => {
   const m = Math.floor(sec / 60)
   const s = sec % 60
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+// Igru-grupo ang magkakatabing 1-hr slots, at ihihiwalay ang may na-skip sa gitna
+const groupSlotsToRanges = (starts) => {
+  const sorted = [...starts].sort((a, b) => toMin(a) - toMin(b))
+  const ranges = []
+  for (const s of sorted) {
+    const m = toMin(s)
+    const last = ranges[ranges.length - 1]
+    if (last && toMin(last.end) === m) {
+      last.end = toTime(m + 60)
+    } else {
+      ranges.push({ start: s, end: toTime(m + 60) })
+    }
+  }
+  return ranges
 }
 
 const STEPS = ['Date & time', 'Rentals', 'Review & pay']
@@ -34,7 +50,7 @@ const ghostBtn =
 const stepBtn =
   'h-9 w-9 rounded-lg border border-green-500/40 flex items-center justify-center hover:bg-green-800 disabled:opacity-30 disabled:cursor-not-allowed transition'
 const arrowBtn =
-  'h-10 w-10 shrink-0 rounded-full border border-green-500/40 flex items-center justify-center text-green-100 hover:bg-green-800 transition'
+  'h-10 w-10 shrink-0 rounded-full bg-green-950 border border-green-500/50 flex items-center justify-center text-green-100 active:scale-95 cursor-pointer'
 
 export default function Booking() {
   const { courtId } = useParams()
@@ -49,7 +65,7 @@ export default function Booking() {
   const [step, setStep] = useState(1)
 
   // 10-minute slot lock state
-  const [lockId, setLockId] = useState(null)
+  const [lockIds, setLockIds] = useState([])
   const [lockExpiresAt, setLockExpiresAt] = useState(null)
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [locking, setLocking] = useState(false)
@@ -58,8 +74,7 @@ export default function Booking() {
   const [date, setDate] = useState(today)
   const [avail, setAvail] = useState(null)
   const [availLoading, setAvailLoading] = useState(false)
-  const [start, setStart] = useState('')
-  const [hours, setHours] = useState(1)
+  const [selectedSlots, setSelectedSlots] = useState([])
   const [slotHint, setSlotHint] = useState('')
 
   // step 2
@@ -86,23 +101,17 @@ export default function Booking() {
   const court = courts.find((c) => String(c.id) === String(courtId))
   const slots = avail?.slots || []
   const maxH = avail?.max_hours || 4
-  const end = start ? toTime(toMin(start) + hours * 60) : ''
 
-  const consecutiveFrom = (startTime) => {
-    const idx = slots.findIndex((x) => x.start === startTime)
-    let n = 0
-    while (idx >= 0 && n < maxH && slots[idx + n]?.available) n++
-    return n
-  }
-
-  const hourOptions = Array.from(
-    { length: Math.max(1, start ? consecutiveFrom(start) : maxH) },
-    (_, i) => i + 1
-  )
+  const selectedRanges = groupSlotsToRanges(selectedSlots)
+  const totalHours = selectedSlots.length
+  const rangesSummaryText = selectedRanges
+    .map((r) => `${fmt12(r.start)} – ${fmt12(r.end)}`)
+    .join(', ')
 
   const usable = courts.filter((c) => c.status === 'available')
   const courtIdx = usable.findIndex((c) => String(c.id) === String(courtId))
   const canSwitch = usable.length > 1 || (usable.length === 1 && courtIdx === -1)
+  const showArrows = step === 1 && canSwitch
 
   const rentalsPayload = Object.entries(qty)
     .filter(([, q]) => q > 0)
@@ -114,16 +123,15 @@ export default function Booking() {
     ...(pay.cash_enabled ? [{ key: 'cash', label: 'Cash' }] : []),
   ]
 
-  const clearLock = async (idToRelease = lockId) => {
-    setLockId(null)
+  const clearLock = async (idsToRelease = lockIds) => {
+    setLockIds([])
     setLockExpiresAt(null)
     setSecondsLeft(0)
-    if (idToRelease) {
-      api.delete(`/bookings/lock/${idToRelease}`).catch(() => {})
+    if (idsToRelease && idsToRelease.length > 0) {
+      api.delete(`/bookings/lock/${idsToRelease.join(',')}`).catch(() => {})
     }
   }
 
-  // Kapag silent = true, mag-a-update nang hindi nag-bli-blink ang slot grid
   const fetchAvailability = (targetDate = date, silent = false) => {
     if (!silent) {
       setAvailLoading(true)
@@ -133,14 +141,13 @@ export default function Booking() {
       .get('/bookings/availability', { params: { court_id: courtId, date: targetDate } })
       .then(({ data }) => {
         setAvail(data)
-        if (silent && start && data?.slots) {
-          const startM = toMin(start)
-          const endM = startM + hours * 60
-          const conflict = data.slots.some(
-            (s) => toMin(s.start) >= startM && toMin(s.start) < endM && !s.available
+        if (silent && selectedSlots.length > 0 && data?.slots) {
+          const unavailableSet = new Set(
+            data.slots.filter((s) => !s.available).map((s) => s.start)
           )
-          if (conflict) {
-            setStart('')
+          const taken = selectedSlots.filter((st) => unavailableSet.has(st))
+          if (taken.length > 0) {
+            setSelectedSlots((prev) => prev.filter((st) => !unavailableSet.has(st)))
             setSlotHint('One of your selected slots was just reserved by another customer.')
           }
         }
@@ -205,16 +212,14 @@ export default function Booking() {
     loadPayment()
   }, [])
 
-  // Release lock if user leaves the page before submitting
   useEffect(() => {
     return () => {
-      if (lockId && !done) {
-        api.delete(`/bookings/lock/${lockId}`).catch(() => {})
+      if (lockIds.length && !done) {
+        api.delete(`/bookings/lock/${lockIds.join(',')}`).catch(() => {})
       }
     }
-  }, [lockId, done])
+  }, [lockIds, done])
 
-  // Live background polling tuwing 2 segundo sa Step 1 para makita agad ang yellow locked slots nang walang refresh
   useEffect(() => {
     if (step !== 1 || !date || !courtId || done) return
     const poll = setInterval(() => {
@@ -228,9 +233,8 @@ export default function Booking() {
       clearInterval(poll)
       window.removeEventListener('focus', onFocus)
     }
-  }, [step, courtId, date, start, hours, done])
+  }, [step, courtId, date, selectedSlots, done])
 
-  // Countdown timer for active 10-minute hold
   useEffect(() => {
     if (!lockExpiresAt || done) return
     const tick = () => {
@@ -238,9 +242,9 @@ export default function Booking() {
       setSecondsLeft(diff)
       if (diff === 0) {
         clearLock()
-        setStart('')
+        setSelectedSlots([])
         setStep(1)
-        setSlotHint('Your 10-minute slot reservation expired. Please select a time slot again.')
+        setSlotHint('Your 10-minute slot reservation expired. Please select your time slots again.')
         fetchAvailability(date)
       }
     }
@@ -252,7 +256,7 @@ export default function Booking() {
   useEffect(() => {
     if (!date) return
     clearLock()
-    setStart('')
+    setSelectedSlots([])
     setSlotHint('')
     resetChoices()
     fetchAvailability(date)
@@ -261,7 +265,9 @@ export default function Booking() {
   useEffect(() => {
     if (step !== 2) return
     api
-      .get('/bookings/rentals', { params: { date, start, end } })
+      .get('/bookings/rentals', {
+        params: { date, ranges: JSON.stringify(selectedRanges) },
+      })
       .then(({ data }) => setRentalItems(data))
       .catch(() => setRentalItems([]))
   }, [step])
@@ -269,11 +275,10 @@ export default function Booking() {
   const bookingBody = (code) => ({
     court_id: Number(courtId),
     booking_date: date,
-    start_time: start,
-    end_time: end,
+    ranges: selectedRanges,
     rentals: rentalsPayload,
     promo_code: code,
-    lock_id: lockId,
+    lock_ids: lockIds,
   })
 
   useEffect(() => {
@@ -293,9 +298,9 @@ export default function Booking() {
       })
   }, [step, promoCode])
 
-  /* ---------- lipat ng court (arrows / swipe) ---------- */
+  /* ---------- lipat ng court (Step 1 Date & time lang) ---------- */
   const goCourt = (dir) => {
-    if (usable.length === 0) return
+    if (!showArrows || usable.length === 0) return
     const next =
       courtIdx === -1
         ? dir > 0
@@ -308,67 +313,36 @@ export default function Booking() {
   }
 
   const onTouchStart = (e) => {
+    if (!showArrows) return
     touchX.current = e.touches[0].clientX
   }
   const onTouchEnd = (e) => {
-    if (touchX.current === null) return
+    if (!showArrows || touchX.current === null) return
     const dx = e.changedTouches[0].clientX - touchX.current
     touchX.current = null
     if (Math.abs(dx) > 50) goCourt(dx < 0 ? 1 : -1)
   }
 
-  /* ---------- oras ---------- */
-  const setRange = (s, h) => {
-    setStart(s)
-    setHours(h)
+  /* ---------- toggle individual slots (adjacent OR non-adjacent) ---------- */
+  const toggleSlot = (slot) => {
+    setSlotHint('')
+    const exists = selectedSlots.includes(slot.start)
+
+    if (exists) {
+      setSelectedSlots((prev) => prev.filter((s) => s !== slot.start))
+      resetChoices()
+      return
+    }
+
+    if (selectedSlots.length >= maxH) {
+      setSlotHint(`Maximum of ${maxH} hour${maxH > 1 ? 's' : ''} per booking.`)
+      return
+    }
+
+    setSelectedSlots((prev) => [...prev, slot.start].sort((a, b) => toMin(a) - toMin(b)))
     resetChoices()
   }
 
-  const startRange = (slot) => {
-    const free = consecutiveFrom(slot.start)
-    const h = Math.max(1, Math.min(hours, free))
-    if (hours > free) {
-      setSlotHint(`Only ${free} hour${free > 1 ? 's' : ''} available from this time.`)
-    }
-    setRange(slot.start, h)
-  }
-
-  const changeHours = (h) => {
-    setSlotHint('')
-    if (!start) {
-      setHours(h)
-      return
-    }
-    setRange(start, Math.max(1, Math.min(h, consecutiveFrom(start))))
-  }
-
-  const toggleSlot = (slot) => {
-    setSlotHint('')
-    const m = toMin(slot.start)
-
-    if (!start) return startRange(slot)
-
-    const startM = toMin(start)
-    const endM = startM + hours * 60
-
-    if (m >= startM && m < endM) {
-      if (hours === 1) return setRange('', 1)
-      if (m === startM) return setRange(toTime(startM + 60), hours - 1)
-      return setRange(start, (m - startM) / 60)
-    }
-
-    if (m === endM || m === startM - 60) {
-      if (hours + 1 > maxH) {
-        setSlotHint(`Maximum of ${maxH} hours per booking.`)
-        return
-      }
-      return setRange(m === endM ? start : slot.start, hours + 1)
-    }
-
-    startRange(slot)
-  }
-
-  // Lock slot for 10 minutes before advancing to Step 2
   const handleProceedToRentals = async () => {
     setSlotHint('')
     setLocking(true)
@@ -376,15 +350,14 @@ export default function Booking() {
       const { data } = await api.post('/bookings/lock', {
         court_id: Number(courtId),
         booking_date: date,
-        start_time: start,
-        end_time: end,
+        ranges: selectedRanges,
       })
-      setLockId(data.lock_id)
+      setLockIds(data.lock_ids || (data.lock_id ? [data.lock_id] : []))
       setLockExpiresAt(Date.now() + (data.expires_in_seconds || 600) * 1000)
       setSecondsLeft(data.expires_in_seconds || 600)
       setStep(2)
     } catch (err) {
-      setSlotHint(err.response?.data?.message || 'Could not hold this slot. Please try another.')
+      setSlotHint(err.response?.data?.message || 'Could not hold selected slots. Please try again.')
       fetchAvailability(date)
     } finally {
       setLocking(false)
@@ -448,17 +421,16 @@ export default function Booking() {
     const body = new FormData()
     body.append('court_id', courtId)
     body.append('booking_date', date)
-    body.append('start_time', start)
-    body.append('end_time', end)
+    body.append('ranges', JSON.stringify(selectedRanges))
     body.append('payment_method', method)
     body.append('promo_code', promoCode)
     body.append('rentals', JSON.stringify(rentalsPayload))
-    if (lockId) body.append('lock_id', lockId)
+    if (lockIds.length) body.append('lock_ids', JSON.stringify(lockIds))
     if (method === 'gcash' && receipt) body.append('receipt', receipt)
 
     try {
       const { data } = await api.post('/bookings', body)
-      setLockId(null)
+      setLockIds([])
       setLockExpiresAt(null)
       setDone(data)
     } catch (err) {
@@ -483,12 +455,14 @@ export default function Booking() {
 
   /* ---------- tapos na ---------- */
   if (done) {
+    const firstRange = selectedRanges[0] || { start: '00:00', end: '00:00' }
+    const lastRange = selectedRanges[selectedRanges.length - 1] || firstRange
     const receiptData = {
       reference_no: done.reference_no,
       court_name: court.name,
       booking_date: date,
-      start_time: start,
-      end_time: end,
+      start_time: firstRange.start,
+      end_time: lastRange.end,
       payment_method: method,
       payment_status: method === 'gcash' ? 'pending' : 'unpaid',
       status: 'pending',
@@ -503,8 +477,13 @@ export default function Booking() {
           <Check size={30} />
         </div>
         <h1 className="text-2xl font-bold">Booking submitted!</h1>
-        <p className="text-green-200 text-sm">Your reference number</p>
-        <p className="text-2xl font-mono font-bold text-green-300">{done.reference_no}</p>
+        <p className="text-green-200 text-sm">
+          {done.bookings?.length > 1 ? 'Your reference numbers' : 'Your reference number'}
+        </p>
+        <p className="text-xl sm:text-2xl font-mono font-bold text-green-300 break-words">
+          {done.reference_no}
+        </p>
+        <p className="text-xs text-green-200">{rangesSummaryText}</p>
         <p className="text-sm text-green-100">
           Total: {money(done.total_amount)}. Your booking is pending until an admin{' '}
           {method === 'gcash' ? 'verifies your payment' : 'confirms it'}.
@@ -540,50 +519,93 @@ export default function Booking() {
     )
   }
 
-  const showArrows = step === 1 && canSwitch
-
   return (
     <div className="max-w-3xl mx-auto">
       <Link to="/book" className="text-sm font-semibold text-green-950 hover:underline">
         ← Back to courts
       </Link>
 
-      {/* court card */}
+      {/* Court Card (Arrows shown only on Step 1: Date & time) */}
       <div
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
-        className={`${card} mt-3 mb-5 flex items-center gap-2 sm:gap-4`}
+        className={`${card} mt-3 mb-5 space-y-3 sm:space-y-0 sm:flex sm:items-center sm:gap-4`}
       >
+        {/* Desktop Left Arrow */}
         {showArrows && (
-          <button type="button" onClick={() => goCourt(-1)} aria-label="Previous court" className={arrowBtn}>
+          <button
+            type="button"
+            onClick={() => goCourt(-1)}
+            aria-label="Previous court"
+            className={`hidden sm:flex ${arrowBtn}`}
+          >
             <ChevronLeft size={20} />
           </button>
         )}
 
-        <div className="flex flex-1 min-w-0 items-center gap-4">
+        {/* Court Info */}
+        <div className="flex flex-1 min-w-0 items-center gap-3.5 sm:gap-4">
           {court.image ? (
-            <img src={`/uploads/${court.image}`} alt={court.name} className="h-20 w-28 rounded-xl object-cover shrink-0 border border-green-500/20" />
+            <img
+              src={`/uploads/${court.image}`}
+              alt={court.name}
+              className="h-20 w-24 sm:w-28 rounded-xl object-cover shrink-0 border border-green-500/20"
+            />
           ) : (
-            <div className="h-20 w-28 rounded-xl bg-green-950 shrink-0" />
+            <div className="h-20 w-24 sm:w-28 rounded-xl bg-green-950 shrink-0" />
           )}
           <div className="min-w-0">
-            <h1 className="text-xl font-bold truncate">{court.name}</h1>
-            {court.category && <p className="text-sm text-green-300">{court.category}</p>}
-            <p className="font-semibold text-green-300">
-              {money(court.hourly_rate)} <span className="text-sm font-normal text-green-200">/ hour</span>
+            <h1 className="text-lg sm:text-xl font-bold truncate">{court.name}</h1>
+            {court.category && <p className="text-xs sm:text-sm text-green-300">{court.category}</p>}
+            <p className="font-semibold text-green-300 text-sm sm:text-base">
+              {money(court.hourly_rate)}{' '}
+              <span className="text-xs sm:text-sm font-normal text-green-200">/ hour</span>
             </p>
             {showArrows && courtIdx >= 0 && (
-              <p className="text-xs text-green-300 mt-0.5">
-                Court {courtIdx + 1} of {usable.length} · use the arrows or swipe
+              <p className="hidden sm:block text-xs text-green-300 mt-0.5">
+                Court {courtIdx + 1} of {usable.length} · use arrows to switch court
               </p>
             )}
           </div>
         </div>
 
+        {/* Desktop Right Arrow */}
         {showArrows && (
-          <button type="button" onClick={() => goCourt(1)} aria-label="Next court" className={arrowBtn}>
+          <button
+            type="button"
+            onClick={() => goCourt(1)}
+            aria-label="Next court"
+            className={`hidden sm:flex ${arrowBtn}`}
+          >
             <ChevronRight size={20} />
           </button>
+        )}
+
+        {/* Mobile Court Switcher Bar */}
+        {showArrows && (
+          <div className="flex sm:hidden items-center justify-between pt-3 border-t border-green-500/25">
+            <button
+              type="button"
+              onClick={() => goCourt(-1)}
+              aria-label="Previous court"
+              className={arrowBtn}
+            >
+              <ChevronLeft size={20} />
+            </button>
+
+            <span className="text-xs font-semibold text-green-200">
+              {courtIdx >= 0 ? `Court ${courtIdx + 1} of ${usable.length}` : 'Switch court'}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => goCourt(1)}
+              aria-label="Next court"
+              className={arrowBtn}
+            >
+              <ChevronRight size={20} />
+            </button>
+          </div>
         )}
       </div>
 
@@ -605,8 +627,8 @@ export default function Booking() {
         ))}
       </div>
 
-      {/* Live 10-Minute Lock Countdown Banner (Steps 2 & 3) */}
-      {step > 1 && lockId && (
+      {/* Live 10-Minute Lock Countdown Banner */}
+      {step > 1 && lockIds.length > 0 && (
         <div
           className={`mb-5 rounded-xl px-4 py-3 border flex items-center justify-between gap-3 text-sm font-medium shadow-md ${
             secondsLeft <= 60
@@ -616,7 +638,9 @@ export default function Booking() {
         >
           <span className="flex items-center gap-2">
             <Clock size={16} className={secondsLeft <= 60 ? 'text-red-400 animate-pulse' : 'text-green-400'} />
-            Slot temporarily reserved for you while checking out
+            {selectedRanges.length > 1
+              ? `${selectedRanges.length} time slots temporarily reserved while checking out`
+              : 'Slot temporarily reserved for you while checking out'}
           </span>
           <span className="font-mono font-bold text-base px-2.5 py-0.5 rounded-lg bg-green-950 text-green-300 border border-green-500/30">
             {fmtCountdown(secondsLeft)}
@@ -627,7 +651,7 @@ export default function Booking() {
       {/* ---------- STEP 1 ---------- */}
       {step === 1 && (
         <section className={card}>
-          <div className="flex flex-wrap items-end gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-4">
             <label className="block text-xs font-bold uppercase tracking-wider text-green-300">
               Date
               <input
@@ -639,20 +663,12 @@ export default function Booking() {
               />
             </label>
 
-            <label className="block text-xs font-bold uppercase tracking-wider text-green-300">
-              Hours
-              <select
-                value={hours}
-                onChange={(e) => changeHours(Number(e.target.value))}
-                className={`${inputClass} mt-1.5 block font-normal`}
-              >
-                {hourOptions.map((h) => (
-                  <option key={h} value={h}>
-                    {h} hour{h > 1 ? 's' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="text-xs text-green-200 bg-green-950/80 border border-green-500/25 rounded-xl px-3.5 py-2.5">
+              Selected:{' '}
+              <span className="font-bold text-green-300">
+                {totalHours} / {maxH} hr{maxH > 1 ? 's' : ''}
+              </span>
+            </div>
           </div>
 
           <div className="mt-5">
@@ -671,14 +687,11 @@ export default function Booking() {
             {!availLoading && avail?.open && slots.length > 0 && (
               <>
                 <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-2">
-                  Pick your time slot
+                  Tap one or more time slots (can be non-consecutive)
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {slots.map((s) => {
-                    const inRange =
-                      start &&
-                      toMin(s.start) >= toMin(start) &&
-                      toMin(s.start) < toMin(start) + hours * 60
+                    const isSelected = selectedSlots.includes(s.start)
                     return (
                       <button
                         key={s.start}
@@ -686,7 +699,7 @@ export default function Booking() {
                         disabled={!s.available}
                         onClick={() => toggleSlot(s)}
                         className={`rounded-xl py-2.5 px-2 text-xs sm:text-sm font-semibold border transition ${
-                          inRange
+                          isSelected
                             ? 'bg-green-500 text-green-950 border-green-500'
                             : s.available
                             ? 'bg-green-950 border-green-500/30 hover:border-green-400'
@@ -718,33 +731,36 @@ export default function Booking() {
                   </span>
                 </div>
                 <p className="text-xs text-green-200/80 mt-2">
-                  Choose the hours, then tap your start time. Selecting Next locks your slot for 10 minutes while you complete checkout.
+                  Tap any available slots (even with breaks in between). Skipped hours remain open for other players. Selecting Next locks your chosen slots for 10 minutes.
                 </p>
               </>
             )}
           </div>
 
-          {start && (
+          {totalHours > 0 && (
             <div className="mt-5 bg-green-950 border border-green-500/25 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm">
-                <span className="font-semibold">
-                  {fmt12(start)} - {fmt12(end)}
-                </span>{' '}
-                <span className="text-green-200">
-                  · {hours} hour{hours > 1 ? 's' : ''}
-                </span>
-              </p>
+              <div className="space-y-0.5">
+                <p className="text-sm font-semibold text-white">{rangesSummaryText}</p>
+                <p className="text-xs text-green-200">
+                  {totalHours} hour{totalHours > 1 ? 's' : ''} total
+                  {selectedRanges.length > 1 ? ` · ${selectedRanges.length} separate sessions` : ''}
+                </p>
+              </div>
               <div className="flex items-center gap-3">
                 <span className="text-sm text-green-100">
                   Court fee{' '}
                   <span className="font-semibold text-green-300">
-                    {money(Number(court.hourly_rate) * hours)}
+                    {money(Number(court.hourly_rate) * totalHours)}
                   </span>
                 </span>
                 <button
                   type="button"
-                  onClick={() => setRange('', hours)}
-                  className="text-sm text-red-300 hover:underline"
+                  onClick={() => {
+                    setSelectedSlots([])
+                    setSlotHint('')
+                    resetChoices()
+                  }}
+                  className="text-sm text-red-300 hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -754,7 +770,7 @@ export default function Booking() {
 
           <div className="flex justify-end mt-6">
             <button
-              disabled={!start || locking}
+              disabled={totalHours === 0 || locking}
               onClick={handleProceedToRentals}
               className={primaryBtn}
             >
@@ -769,7 +785,7 @@ export default function Booking() {
         <section className={card}>
           <h2 className="text-lg font-bold text-green-300">Rentals (optional)</h2>
           <p className="text-xs text-green-200 mb-3">
-            {fmtDate(date)} · {fmt12(start)} - {fmt12(end)}
+            {fmtDate(date)} · {rangesSummaryText}
           </p>
 
           {rentalItems.length === 0 ? (
@@ -825,7 +841,7 @@ export default function Booking() {
           <div>
             <h2 className="text-lg font-bold text-green-300">Summary</h2>
             <p className="text-sm text-green-200">
-              {court.name} · {fmtDate(date)} · {fmt12(start)} - {fmt12(end)}
+              {court.name} · {fmtDate(date)} · {rangesSummaryText}
             </p>
           </div>
 

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ArrowUpRight, Calendar, CalendarX, Clock, CreditCard, Download,
-  ExternalLink, Hash, Info, MapPin, Search, SlidersHorizontal, X,
+  ArrowUpRight, Calendar, CalendarX, ChevronLeft, ChevronRight, Clock,
+  CreditCard, Download, ExternalLink, Hash, Info, MapPin, Search,
+  SlidersHorizontal, X,
 } from 'lucide-react'
 import api from '../services/api'
 import { downloadBookingReceipt } from '../utils/downloadReceipt'
+
+const PAGE_SIZE = 5
 
 const MODES = {
   active: {
@@ -87,14 +90,18 @@ const hintFor = (b, now) => {
 
 export default function MyBookings({ mode = 'active' }) {
   const cfg = MODES[mode]
+  const [params] = useSearchParams()
+
+  const initialTab = cfg.phases.includes(params.get('tab')) ? params.get('tab') : 'all'
 
   const [bookings, setBookings] = useState([])
   const [venue, setVenue] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState('all')
+  const [tab, setTab] = useState(initialTab)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState('newest')
+  const [page, setPage] = useState(1)
   const [openId, setOpenId] = useState(null)
   const [busyId, setBusyId] = useState(null)
 
@@ -118,8 +125,14 @@ export default function MyBookings({ mode = 'active' }) {
   }, [])
 
   useEffect(() => {
-    setTab('all')
-  }, [mode])
+    const qTab = params.get('tab')
+    setTab(cfg.phases.includes(qTab) ? qTab : 'all')
+    setPage(1)
+  }, [mode, params])
+
+  useEffect(() => {
+    setPage(1)
+  }, [tab, search, sort])
 
   const cancel = async (b) => {
     if (!window.confirm(`Cancel booking ${b.reference_no}?`)) return
@@ -151,6 +164,15 @@ export default function MyBookings({ mode = 'active' }) {
         (!q || b.reference_no.toLowerCase().includes(q) || b.court_name.toLowerCase().includes(q))
     )
     .sort(SORTERS[sort])
+
+  const totalPages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const paginated = shown.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+
+  const goToPage = (nextPage) => {
+    setPage(nextPage)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const mapQuery =
     venue?.lat != null && venue?.lng != null ? `${venue.lat},${venue.lng}` : venue?.address || ''
@@ -267,7 +289,7 @@ export default function MyBookings({ mode = 'active' }) {
 
       {/* Bookings List */}
       <div className="space-y-5">
-        {shown.map((b) => {
+        {paginated.map((b) => {
           const rentalsTotal = b.rentals.reduce((s, r) => s + Number(r.amount), 0)
           const courtAmount = Number(b.total_amount) + Number(b.discount_amount) - rentalsTotal
           const hint = hintFor(b, now)
@@ -462,6 +484,45 @@ export default function MyBookings({ mode = 'active' }) {
           )
         })}
       </div>
+
+      {/* Pagination Controls (Always visible when there is at least 1 booking) */}
+      {!loading && !error && shown.length > 0 && (
+        <div className="mt-6 bg-green-900 text-white border border-green-500/30 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <p className="text-xs sm:text-sm text-green-200">
+            Showing{' '}
+            <span className="font-bold text-white">
+              {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, shown.length)}
+            </span>{' '}
+            of <span className="font-bold text-white">{shown.length}</span> bookings
+          </p>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => goToPage(safePage - 1)}
+              className="inline-flex items-center gap-1 rounded-xl border border-green-500/40 px-3.5 py-2 text-xs sm:text-sm font-semibold text-green-100 hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              <ChevronLeft size={16} />
+              Prev
+            </button>
+
+            <span className="text-xs sm:text-sm font-semibold text-green-200 px-2">
+              Page {safePage} of {totalPages}
+            </span>
+
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => goToPage(safePage + 1)}
+              className="inline-flex items-center gap-1 rounded-xl border border-green-500/40 px-3.5 py-2 text-xs sm:text-sm font-semibold text-green-100 hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              Next
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

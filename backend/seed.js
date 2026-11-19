@@ -3,8 +3,8 @@ import dotenv from 'dotenv'
 import pool from './config/db.js'
 dotenv.config()
 
-const email = 'admin@picklehub.com'
-const password = 'Admin@123'
+const email = 'homerjosephbautista4@gmail.com'
+const password = 'Admin@123456'
 
 const [rows] = await pool.query('SELECT id FROM users WHERE email = ?', [email])
 if (rows.length) {

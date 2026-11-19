@@ -66,7 +66,7 @@ const card =
   'bg-green-900 bg-gradient-to-b from-green-950/40 via-green-950/70 to-black/40 text-white border border-green-800/70 shadow-[inset_0_1px_0_0_rgba(134,239,172,0.14),0_4px_12px_rgba(2,24,11,0.35)] rounded-2xl p-4'
 
 const dateInputClass =
-  'rounded-lg px-2.5 py-1.5 text-xs bg-green-950 text-white border border-green-800 focus:outline-none focus:border-green-400'
+  'rounded-lg px-2.5 py-1.5 text-xs bg-green-950 text-white border border-green-800 focus:outline-none focus:border-green-400 [color-scheme:dark]'
 
 function Stat({ icon: Icon, label, value, hint }) {
   return (

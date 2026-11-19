@@ -125,7 +125,6 @@ const fmtDateTime = (s) =>
 
 const activityId = (id) => `ACT-${String(id).padStart(6, '0')}`
 
-// Matched exact deep green gradient card style from Reports & AdminDashboard
 const card =
   'bg-green-900 bg-gradient-to-b from-green-950/40 via-green-950/70 to-black/40 text-white border border-green-800/70 shadow-[inset_0_1px_0_0_rgba(134,239,172,0.14),0_4px_12px_rgba(2,24,11,0.35)] rounded-2xl'
 
@@ -308,7 +307,7 @@ export default function ActivityLogs() {
         </button>
       </div>
 
-      {/* Summary Cards - Updated with matching deep green gradient */}
+      {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         {cards.map(({ icon: Icon, label, value, hint }) => (
           <div key={label} className={`${card} p-4`}>
@@ -328,7 +327,7 @@ export default function ActivityLogs() {
         ))}
       </div>
 
-      {/* Filters - Height (42px) & Dark Green Theme */}
+      {/* Filters */}
       <div className="space-y-3 mb-5">
         <div className="flex flex-wrap items-end gap-2">
           <div className="relative flex-1 min-w-[260px]">
@@ -421,7 +420,7 @@ export default function ActivityLogs() {
                   type="date"
                   value={customFrom}
                   onChange={pick(setCustomFrom)}
-                  className="h-[42px] rounded-xl px-3 text-sm bg-green-950 text-white border border-green-800/80 focus:outline-none focus:border-green-400 block w-full mt-1"
+                  className="h-[42px] rounded-xl px-3 text-sm bg-green-950 text-white border border-green-800/80 focus:outline-none focus:border-green-400 block w-full mt-1 [color-scheme:dark]"
                 />
               </label>
               <label className="text-xs text-green-950 font-medium">
@@ -431,7 +430,7 @@ export default function ActivityLogs() {
                   min={customFrom}
                   value={customTo}
                   onChange={pick(setCustomTo)}
-                  className="h-[42px] rounded-xl px-3 text-sm bg-green-950 text-white border border-green-800/80 focus:outline-none focus:border-green-400 block w-full mt-1"
+                  className="h-[42px] rounded-xl px-3 text-sm bg-green-950 text-white border border-green-800/80 focus:outline-none focus:border-green-400 block w-full mt-1 [color-scheme:dark]"
                 />
               </label>
             </>
@@ -534,7 +533,7 @@ export default function ActivityLogs() {
           </div>
 
           {/* Integrated Footer Pagination */}
-          {total > PAGE_SIZE && (
+          {total > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-green-950/70 border-t border-green-800 text-sm">
               <span className="text-green-200">
                 Showing <span className="font-semibold text-white">{rangeStart}</span>–
