@@ -86,6 +86,7 @@ export default function Booking() {
   const [loadError, setLoadError] = useState('')
   const [venue, setVenue] = useState(null)
   const [rules, setRules] = useState({
+    reschedule_enabled: true,
     reschedule_deadline_hours: 24,
     reschedule_after_approval_hours: 0,
     max_reschedules_per_booking: 1,
@@ -553,6 +554,7 @@ export default function Booking() {
   const deadlineHrs = rules.reschedule_deadline_hours ?? 24
   const afterApprovalHrs = rules.reschedule_after_approval_hours ?? 0
   const maxResched = rules.max_reschedules_per_booking ?? 1
+  const canCustomerReschedule = rules.reschedule_enabled !== false && maxResched > 0
 
   if (done) {
     const firstSession = sessions[0] || { court_name: court.name, start: '00:00', end: '00:00' }
@@ -1211,7 +1213,7 @@ export default function Booking() {
                   Please be advised that <strong className="text-white">all payments are strictly non-refundable</strong> once submitted, regardless of when a booking is cancelled.
                 </p>
                 <p>
-                  {maxResched > 0 ? (
+                  {canCustomerReschedule ? (
                     <>
                       Approved bookings may be rescheduled up to{' '}
                       <strong className="text-white">{maxResched} time{maxResched > 1 ? 's' : ''}</strong>, provided the request is submitted at least{' '}
@@ -1223,7 +1225,7 @@ export default function Booking() {
                     </>
                   ) : (
                     <>
-                      Rescheduling is currently <strong className="text-white">disabled</strong> by the club administration. Please double-check your date and time before confirming.
+                      Rescheduling is <strong className="text-white">not allowed</strong> under the club&apos;s booking policy. Please double-check your selected date and schedule before confirming.
                     </>
                   )}
                 </p>

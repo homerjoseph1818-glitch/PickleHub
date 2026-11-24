@@ -30,7 +30,7 @@ router.delete('/payment-methods/:id', requireDefaultAdmin, deletePaymentMethod)
 
 // booking rules: kahit anong admin ang makakapagbago
 router.get('/rules', getBookingRules)
-router.put('/rules', requireAdmin, saveBookingRules)
+router.put('/rules', verifyToken, requireDefaultAdmin, saveBookingRules)
 
 // location: lahat ng naka-login ang makakabasa, default admin lang ang makakapagbago
 router.get('/location', getLocation)

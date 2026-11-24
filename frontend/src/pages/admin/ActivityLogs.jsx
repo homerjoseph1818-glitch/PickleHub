@@ -89,6 +89,10 @@ const FIELD_LABEL = {
   cash_enabled: 'Cash payments',
   max_hours_per_booking: 'Max hours per booking',
   max_hours_per_day: 'Max hours per customer per day',
+  reschedule_enabled: 'Customer rescheduling policy',
+  reschedule_deadline_hours: 'Reschedule deadline (hours before play)',
+  reschedule_after_approval_hours: 'Post-approval reschedule window (hours)',
+  max_reschedules_per_booking: 'Max reschedules per booking',
   payment_status: 'Payment status',
   full_name: 'Full name',
   contact_number: 'Contact number',
@@ -97,15 +101,32 @@ const FIELD_LABEL = {
   payment_method: 'Payment method',
 }
 
+const isTruthySetting = (v) => v === true || v === 1 || v === '1' || String(v).toLowerCase() === 'true'
+
 const formatValue = (key, v) => {
   if (v === null || v === undefined || v === '') return '—'
   if (key === 'hourly_rate') return `₱${Number(v).toFixed(2)}/hour`
   if (key === 'price' || key === 'total') return `₱${Number(v).toFixed(2)}`
   if (key === 'is_active') return Number(v) ? 'Active' : 'Inactive'
-  if (key === 'cash_enabled') return v === true || v === 1 || v === '1' ? 'On' : 'Off'
+  if (key === 'cash_enabled') return isTruthySetting(v) ? 'On' : 'Off'
+  if (key === 'reschedule_enabled') {
+    return isTruthySetting(v)
+      ? 'Allowed (customers can request)'
+      : 'Not allowed (prohibited by policy)'
+  }
+  if (key === 'reschedule_deadline_hours') return `${Number(v)} hr(s) before play`
+  if (key === 'reschedule_after_approval_hours')
+    return Number(v) === 0 ? 'No limit' : `${Number(v)} hr(s) after approval`
+  if (key === 'max_reschedules_per_booking') return `${Number(v)} per booking`
   if (key === 'pricing_type') return v === 'per_hour' ? 'Per hour' : 'Per booking'
   if (key === 'max_hours_per_day' && Number(v) === 0) return 'No limit'
   return String(v)
+}
+
+const hasRecordedChanges = (r) => {
+  const prevObj = r && typeof r.previous_value === 'object' && r.previous_value ? r.previous_value : null
+  const nextObj = r && typeof r.new_value === 'object' && r.new_value ? r.new_value : null
+  return Object.keys(prevObj || {}).length > 0 || Object.keys(nextObj || {}).length > 0
 }
 
 const dayStr = (offset) => {
@@ -513,7 +534,14 @@ export default function ActivityLogs() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-green-100">{r.module}</td>
-                    <td className="px-4 py-3 text-green-100 max-w-xs break-words">{r.description}</td>
+                    <td className="px-4 py-3 text-green-100 max-w-xs break-words">
+                      <p>{r.description || '—'}</p>
+                      {hasRecordedChanges(r) && (
+                        <span className="inline-block mt-1 text-[11px] font-medium text-green-300/90">
+                          Includes before/after values
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-green-100 whitespace-nowrap">
                       {fmtDateTime(r.created_at)}
                     </td>

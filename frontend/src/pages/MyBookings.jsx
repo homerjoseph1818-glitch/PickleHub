@@ -165,8 +165,12 @@ const hintFor = (b, now) => {
   return ''
 }
 
+const isRescheduleFeatureEnabled = (rules) =>
+  rules.reschedule_enabled !== false && (rules.max_reschedules_per_booking ?? 1) > 0
+
 const getRescheduleEligibility = (b, rules, now) => {
   if (b.phase !== 'approved') return { allowed: false, reason: '' }
+  if (!isRescheduleFeatureEnabled(rules)) return { allowed: false, reason: '' }
 
   const pendingReq = (b.reschedules || []).find((r) => r.status === 'pending')
   if (pendingReq) {
@@ -175,9 +179,6 @@ const getRescheduleEligibility = (b, rules, now) => {
 
   const maxResched = rules.max_reschedules_per_booking ?? 1
   const used = Number(b.reschedule_count || 0)
-  if (maxResched <= 0) {
-    return { allowed: false, reason: 'Rescheduling is currently disabled' }
-  }
   if (used >= maxResched) {
     return { allowed: false, reason: `Maximum reschedules reached (${used}/${maxResched})` }
   }
@@ -245,6 +246,7 @@ export default function MyBookings({ mode = 'active' }) {
   const [courts, setCourts] = useState([])
   const [venue, setVenue] = useState(null)
   const [rules, setRules] = useState({
+    reschedule_enabled: true,
     reschedule_deadline_hours: 24,
     reschedule_after_approval_hours: 0,
     max_reschedules_per_booking: 1,
@@ -338,6 +340,7 @@ export default function MyBookings({ mode = 'active' }) {
   }
 
   const openRescheduleModal = (b) => {
+    if (!isRescheduleFeatureEnabled(rules)) return
     setReschedTarget(b)
     setNewCourtId(String(b.court_id))
     setNewDate(b.booking_date >= today ? b.booking_date : today)
@@ -427,7 +430,7 @@ export default function MyBookings({ mode = 'active' }) {
 
   const submitReschedule = async (e) => {
     e.preventDefault()
-    if (!reschedTarget || !isReschedSelectionComplete) return
+    if (!reschedTarget || !isReschedSelectionComplete || !isRescheduleFeatureEnabled(rules)) return
 
     const sorted = [...selectedReschedItems].sort(
       (a, b) => toMin(a.start) - toMin(b.start) || a.court_id - b.court_id
@@ -502,6 +505,7 @@ export default function MyBookings({ mode = 'active' }) {
     : ''
 
   const usableCourts = courts.filter((c) => c.status === 'available')
+  const rescheduleEnabled = isRescheduleFeatureEnabled(rules)
 
   return (
     <div className="max-w-6xl mx-auto min-w-0 space-y-5 pb-8">
@@ -696,7 +700,7 @@ export default function MyBookings({ mode = 'active' }) {
                         <Copy size={12} className="text-green-400/75 shrink-0" />
                       )}
                     </button>
-                    {Number(b.reschedule_count) > 0 && (
+                    {rescheduleEnabled && Number(b.reschedule_count) > 0 && (
                       <span className="text-xs font-semibold bg-sky-400/20 border border-sky-400/40 text-sky-200 px-2.5 py-0.5 rounded-full">
                         Rescheduled ({b.reschedule_count}/{rules.max_reschedules_per_booking})
                       </span>
@@ -853,7 +857,7 @@ export default function MyBookings({ mode = 'active' }) {
                 </div>
               )}
 
-              {b.phase === 'approved' && !elig.allowed && elig.reason && (
+              {rescheduleEnabled && b.phase === 'approved' && !elig.allowed && elig.reason && (
                 <div className="flex items-center gap-2 text-xs text-green-200/85 bg-green-950/70 border border-green-500/20 rounded-xl px-3.5 py-2.5">
                   <AlertTriangle size={14} className="text-amber-300 shrink-0" />
                   <span>{elig.reason}</span>
@@ -1063,7 +1067,7 @@ export default function MyBookings({ mode = 'active' }) {
                 </button>
 
                 <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-                  {b.phase === 'approved' && (
+                  {rescheduleEnabled && b.phase === 'approved' && (
                     <button
                       type="button"
                       disabled={!elig.allowed}
@@ -1151,7 +1155,10 @@ export default function MyBookings({ mode = 'active' }) {
               <strong className="text-white">No-Refund Policy:</strong> All submitted or confirmed payments are strictly non-refundable.
             </li>
             <li>
-              <strong className="text-white">Rescheduling:</strong> Subject to admin approval, court availability, and the club&apos;s advance cutoff rules.
+              <strong className="text-white">Rescheduling:</strong>{' '}
+              {rescheduleEnabled
+                ? "Subject to admin approval, court availability, and the club's advance cutoff rules."
+                : 'Rescheduling is not allowed under the club\u2019s booking policy.'}
             </li>
             <li>
               <strong className="text-white">Equipment & Check-In:</strong> Present your approval QR pass or reference number at the counter and return borrowed rentals on time in good condition.
@@ -1198,7 +1205,7 @@ export default function MyBookings({ mode = 'active' }) {
                   Cancelling this booking will <strong>NOT trigger a refund</strong> of your{' '}
                   <strong>{money(cancelTarget.total_amount)}</strong> payment, regardless of when you cancel.
                 </p>
-                {cancelTarget.phase === 'approved' && (
+                {rescheduleEnabled && cancelTarget.phase === 'approved' && (
                   <p className="text-amber-200">
                     Tip: If you still plan to play on another day, consider clicking <strong>Request Reschedule</strong> instead.
                   </p>
@@ -1244,7 +1251,7 @@ export default function MyBookings({ mode = 'active' }) {
       )}
 
       {/* ================= VISUAL TIMETABLE RESCHEDULE MODAL ================= */}
-      {reschedTarget && (
+      {rescheduleEnabled && reschedTarget && (
         <div
           onClick={() => setReschedTarget(null)}
           className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"

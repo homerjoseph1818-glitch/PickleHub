@@ -243,6 +243,7 @@ const readRules = async () => {
   const m = await readMap([
     'max_hours_per_booking',
     'max_hours_per_day',
+    'reschedule_enabled',
     'reschedule_deadline_hours',
     'reschedule_after_approval_hours',
     'max_reschedules_per_booking',
@@ -250,6 +251,7 @@ const readRules = async () => {
   return {
     max_hours_per_booking: parseInt(m.max_hours_per_booking, 10) || 4,
     max_hours_per_day: parseInt(m.max_hours_per_day, 10) || 0,
+    reschedule_enabled: toBoolFlag(m.reschedule_enabled, true),
     reschedule_deadline_hours:
       m.reschedule_deadline_hours !== '' ? Math.max(0, parseInt(m.reschedule_deadline_hours, 10) || 0) : 24,
     reschedule_after_approval_hours:
@@ -274,6 +276,10 @@ export const saveBookingRules = async (req, res) => {
     req.body.max_hours_per_day !== undefined
       ? Number(req.body.max_hours_per_day)
       : before.max_hours_per_day
+  const rescheduleEnabled =
+    req.body.reschedule_enabled !== undefined
+      ? toBoolFlag(req.body.reschedule_enabled, before.reschedule_enabled)
+      : before.reschedule_enabled
   const deadlineHrs =
     req.body.reschedule_deadline_hours !== undefined
       ? Number(req.body.reschedule_deadline_hours)
@@ -309,6 +315,7 @@ export const saveBookingRules = async (req, res) => {
   await upsert([
     ['max_hours_per_booking', String(perBooking)],
     ['max_hours_per_day', String(perDay)],
+    ['reschedule_enabled', rescheduleEnabled ? '1' : '0'],
     ['reschedule_deadline_hours', String(deadlineHrs)],
     ['reschedule_after_approval_hours', String(afterApprovalHrs)],
     ['max_reschedules_per_booking', String(maxReschedules)],
@@ -317,6 +324,7 @@ export const saveBookingRules = async (req, res) => {
   const nextObj = {
     max_hours_per_booking: perBooking,
     max_hours_per_day: perDay,
+    reschedule_enabled: rescheduleEnabled,
     reschedule_deadline_hours: deadlineHrs,
     reschedule_after_approval_hours: afterApprovalHrs,
     max_reschedules_per_booking: maxReschedules,
@@ -327,7 +335,7 @@ export const saveBookingRules = async (req, res) => {
     await logAction(
       req.user.id,
       'Booking & policy rules updated',
-      `Updated booking/reschedule rules (deadline: ${deadlineHrs}h before play, max reschedules:${maxReschedules})`,
+      `Updated booking/reschedule rules (customer reschedule: ${rescheduleEnabled ? 'enabled' : 'disabled'}, deadline: ${deadlineHrs}h before play, max reschedules:${maxReschedules})`,
       { previous, next }
     )
   }

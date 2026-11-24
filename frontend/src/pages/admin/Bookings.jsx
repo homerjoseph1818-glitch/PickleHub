@@ -24,6 +24,7 @@ import {
   PackageCheck,
 } from 'lucide-react'
 import api from '../../services/api'
+import { useAuth } from '../../context/AuthContext'
 import { useSearchParams } from 'react-router-dom'
 
 const PAGE_SIZE = 10
@@ -178,6 +179,9 @@ const effectiveBorrowStatus = (rental, booking) => {
 }
 
 export default function Bookings() {
+  const { user } = useAuth()
+  const isDefaultAdmin = !!user?.is_default_admin
+
   const [bookings, setBookings] = useState([])
   const [allCourts, setAllCourts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -202,6 +206,7 @@ export default function Bookings() {
   // Policy Settings Modal
   const [policyOpen, setPolicyOpen] = useState(false)
   const [policyForm, setPolicyForm] = useState({
+    reschedule_enabled: true,
     reschedule_deadline_hours: 24,
     reschedule_after_approval_hours: 0,
     max_reschedules_per_booking: 1,
@@ -261,6 +266,7 @@ export default function Bookings() {
     try {
       const { data } = await api.get('/settings/rules')
       setPolicyForm({
+        reschedule_enabled: data.reschedule_enabled !== false,
         reschedule_deadline_hours: data.reschedule_deadline_hours ?? 24,
         reschedule_after_approval_hours: data.reschedule_after_approval_hours ?? 0,
         max_reschedules_per_booking: data.max_reschedules_per_booking ?? 1,
@@ -288,11 +294,16 @@ export default function Bookings() {
 
   const savePolicy = async (e) => {
     e.preventDefault()
+    if (!isDefaultAdmin) {
+      setPolicyError('Only the Default Admin can update policy settings')
+      return
+    }
     setPolicySaving(true)
     setPolicyMsg('')
     setPolicyError('')
     try {
       const { data } = await api.put('/settings/rules', {
+        reschedule_enabled: Boolean(policyForm.reschedule_enabled),
         reschedule_deadline_hours: Number(policyForm.reschedule_deadline_hours),
         reschedule_after_approval_hours: Number(policyForm.reschedule_after_approval_hours),
         max_reschedules_per_booking: Number(policyForm.max_reschedules_per_booking),
@@ -1060,7 +1071,9 @@ export default function Bookings() {
             </div>
 
             <p className="text-xs text-green-200/85 bg-green-900/50 border border-green-800 rounded-xl p-3">
-              All GCash payments are strictly non-refundable. Configure below when and how many times customers can request a schedule change.
+              {isDefaultAdmin
+                ? 'All GCash payments are strictly non-refundable. Configure below when and how many times customers can request a schedule change.'
+                : 'Read-only view: Only the Default Admin can modify policy settings.'}
             </p>
 
             {policyError && (
@@ -1075,6 +1088,30 @@ export default function Bookings() {
             )}
 
             <div className="space-y-3">
+              <label
+                className={`flex items-center justify-between gap-3 bg-green-900/70 border border-green-700/80 rounded-xl p-3 ${
+                  isDefaultAdmin ? 'cursor-pointer' : 'opacity-80 cursor-not-allowed'
+                }`}
+              >
+                <div>
+                  <span className="block text-xs font-bold text-white">
+                    Allow Customer Reschedule Requests
+                  </span>
+                  <span className="block text-[11px] text-green-300/80">
+                    When turned off, the Request Reschedule option is hidden from customers. Admin schedule edits still work.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isDefaultAdmin}
+                  checked={!!policyForm.reschedule_enabled}
+                  onChange={(e) =>
+                    setPolicyForm({ ...policyForm, reschedule_enabled: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-green-500 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                />
+              </label>
+
               <label className="block text-xs text-green-200">
                 Reschedule Deadline (Hours before scheduled play)
                 <input
@@ -1082,11 +1119,12 @@ export default function Bookings() {
                   min="0"
                   max="720"
                   required
+                  disabled={!isDefaultAdmin}
                   value={policyForm.reschedule_deadline_hours}
                   onChange={(e) =>
                     setPolicyForm({ ...policyForm, reschedule_deadline_hours: e.target.value })
                   }
-                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400"
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400 disabled:opacity-60 disabled:cursor-not-allowed"
                 />
                 <span className="block text-[11px] text-green-300/75 mt-1">
                   e.g. 24 means requests must be submitted at least 24 hours before play time.
@@ -1100,6 +1138,7 @@ export default function Bookings() {
                   min="0"
                   max="720"
                   required
+                  disabled={!isDefaultAdmin}
                   value={policyForm.reschedule_after_approval_hours}
                   onChange={(e) =>
                     setPolicyForm({
@@ -1107,7 +1146,7 @@ export default function Bookings() {
                       reschedule_after_approval_hours: e.target.value,
                     })
                   }
-                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400"
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400 disabled:opacity-60 disabled:cursor-not-allowed"
                 />
                 <span className="block text-[11px] text-green-300/75 mt-1">
                   Limits how many hours after admin approval a customer can request a reschedule.
@@ -1115,12 +1154,13 @@ export default function Bookings() {
               </label>
 
               <label className="block text-xs text-green-200">
-                Max Reschedules per Booking (0 = disable rescheduling)
+                Max Reschedules per Booking (0 = not allowed)
                 <input
                   type="number"
                   min="0"
                   max="10"
                   required
+                  disabled={!isDefaultAdmin}
                   value={policyForm.max_reschedules_per_booking}
                   onChange={(e) =>
                     setPolicyForm({
@@ -1128,26 +1168,38 @@ export default function Bookings() {
                       max_reschedules_per_booking: e.target.value,
                     })
                   }
-                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400"
+                  className="mt-1 w-full rounded-xl p-2.5 text-sm bg-green-900 text-white border border-green-700 focus:outline-none focus:border-green-400 disabled:opacity-60 disabled:cursor-not-allowed"
                 />
               </label>
             </div>
 
             <div className="flex gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setPolicyOpen(false)}
-                className="flex-1 border border-green-700 text-green-100 hover:bg-green-900 rounded-xl py-2.5 text-sm font-semibold transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={policySaving}
-                className="flex-1 bg-green-500 hover:bg-green-400 text-green-950 font-bold rounded-xl py-2.5 text-sm disabled:opacity-50 transition cursor-pointer"
-              >
-                {policySaving ? 'Saving...' : 'Save Policy'}
-              </button>
+              {isDefaultAdmin ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPolicyOpen(false)}
+                    className="flex-1 border border-green-700 text-green-100 hover:bg-green-900 rounded-xl py-2.5 text-sm font-semibold transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={policySaving}
+                    className="flex-1 bg-green-500 hover:bg-green-400 text-green-950 font-bold rounded-xl py-2.5 text-sm disabled:opacity-50 transition cursor-pointer"
+                  >
+                    {policySaving ? 'Saving...' : 'Save Policy'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPolicyOpen(false)}
+                  className="w-full border border-green-700 text-green-100 hover:bg-green-900 rounded-xl py-2.5 text-sm font-semibold transition cursor-pointer"
+                >
+                  Close
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -1225,7 +1277,8 @@ export default function Bookings() {
                           </h3>
                           <div className="flex items-center gap-2">
                             <span className="text-[11px] font-semibold text-sky-200">
-                              Used: {detail.reschedule_count}/{policyForm.max_reschedules_per_booking}
+                              Used: {detail.reschedule_count}/
+                              {policyForm.reschedule_enabled ? policyForm.max_reschedules_per_booking : 0}
                             </span>
                             <button
                               type="button"
@@ -1469,7 +1522,8 @@ export default function Bookings() {
                     <Row label="Schedule">{formatBookingSlots(detail)}</Row>
                     <Row label="Total Hours">{getTotalBookingHours(detail)} hr</Row>
                     <Row label="Reschedules Used">
-                      {detail.reschedule_count} of {policyForm.max_reschedules_per_booking}
+                      {detail.reschedule_count} of{' '}
+                      {policyForm.reschedule_enabled ? policyForm.max_reschedules_per_booking : 0}
                     </Row>
                     {detail.admin_adjusted_at && (
                       <Row label="Admin Adjusted">{fmtDateTime(detail.admin_adjusted_at)}</Row>

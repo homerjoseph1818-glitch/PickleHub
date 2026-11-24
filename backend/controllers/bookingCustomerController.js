@@ -19,6 +19,7 @@ const getPolicyRules = async (db) => {
   const [rows] = await db.query(
     `SELECT setting_key, setting_value FROM settings
      WHERE setting_key IN (
+       'reschedule_enabled',
        'reschedule_deadline_hours',
        'reschedule_after_approval_hours',
        'max_reschedules_per_booking'
@@ -26,6 +27,10 @@ const getPolicyRules = async (db) => {
   )
   const m = Object.fromEntries(rows.map((r) => [r.setting_key, r.setting_value]))
   return {
+    rescheduleEnabled:
+      m.reschedule_enabled === undefined || m.reschedule_enabled === ''
+        ? true
+        : !['0', 'false', 'off'].includes(String(m.reschedule_enabled).trim().toLowerCase()),
     deadlineHours: Math.max(0, parseInt(m.reschedule_deadline_hours, 10) || 24),
     afterApprovalHours: Math.max(0, parseInt(m.reschedule_after_approval_hours, 10) || 0),
     maxReschedules: Math.max(0, parseInt(m.max_reschedules_per_booking, 10) ?? 1),
@@ -240,7 +245,7 @@ export const requestReschedule = async (req, res) => {
     }
 
     const rules = await getPolicyRules(conn)
-    if (rules.maxReschedules <= 0) {
+    if (!rules.rescheduleEnabled || rules.maxReschedules <= 0) {
       throw new HttpError(403, 'Rescheduling is currently disabled by the club administration')
     }
     if (Number(b.reschedule_count) >= rules.maxReschedules) {

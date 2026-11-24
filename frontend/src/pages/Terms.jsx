@@ -12,6 +12,7 @@ import api from '../services/api'
 
 export default function Terms() {
   const [rules, setRules] = useState({
+    reschedule_enabled: true,
     max_hours_per_booking: 4,
     max_hours_per_day: 0,
     reschedule_deadline_hours: 24,
@@ -31,6 +32,7 @@ export default function Terms() {
   const deadlineHrs = rules.reschedule_deadline_hours ?? 24
   const afterApprovalHrs = rules.reschedule_after_approval_hours ?? 0
   const maxResched = rules.max_reschedules_per_booking ?? 1
+  const canCustomerReschedule = rules.reschedule_enabled !== false && maxResched > 0
   const maxPerBooking = rules.max_hours_per_booking ?? 4
   const maxPerDay = rules.max_hours_per_day ?? 0
 
@@ -115,7 +117,7 @@ export default function Terms() {
               Schedule Change Rules
             </h2>
             <p className="text-sm text-green-100/90 leading-relaxed">
-              {maxResched > 0 ? (
+              {canCustomerReschedule ? (
                 <>
                   Approved bookings may be rescheduled up to{' '}
                   <strong className="text-white">
@@ -133,7 +135,7 @@ export default function Terms() {
                 </>
               ) : (
                 <>
-                  Rescheduling is currently <strong className="text-white">disabled</strong> by club administration.
+                  Rescheduling is <strong className="text-white">not allowed</strong> under the club&apos;s booking policy. All confirmed reservations are final.
                 </>
               )}
             </p>
@@ -142,7 +144,9 @@ export default function Terms() {
           <div className="bg-green-950/75 border border-green-500/20 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-green-200">
             <Info size={15} className="text-sky-300 shrink-0 mt-0.5" />
             <span>
-              Requests are subject to admin approval and must match the original duration and court rate.
+              {canCustomerReschedule
+                ? 'Requests are subject to admin approval and must match the original duration and court rate.'
+                : 'Please verify your chosen court, date, and time slot before submitting your booking.'}
             </span>
           </div>
         </section>
