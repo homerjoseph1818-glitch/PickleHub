@@ -24,6 +24,12 @@ const upsert = (entries) =>
     [entries]
   )
 
+const toBoolFlag = (val, fallback = true) => {
+  if (val === undefined || val === null || val === '') return fallback
+  if (typeof val === 'boolean') return val
+  return !['0', 'false', 'off'].includes(String(val).trim().toLowerCase())
+}
+
 /* ================= PAYMENT ================= */
 
 const readPayment = async () => {
@@ -74,6 +80,161 @@ export const savePaymentSettings = async (req, res) => {
       : {}
   )
   res.json({ message: 'Payment settings saved' })
+}
+
+/* ================= DYNAMIC PAYMENT METHODS (DEFAULT ADMIN ONLY) ================= */
+
+export const listActivePaymentMethods = async (req, res) => {
+  const [rows] = await pool.query(
+    `SELECT id, code, label, account_name, account_number, instructions, qr_image, requires_receipt, is_active, sort_order
+     FROM payment_methods
+     WHERE is_active = 1
+     ORDER BY sort_order ASC, id ASC`
+  )
+  res.json(rows)
+}
+
+export const listAllPaymentMethods = async (req, res) => {
+  const [rows] = await pool.query(
+    'SELECT * FROM payment_methods ORDER BY sort_order ASC, id ASC'
+  )
+  res.json(rows)
+}
+
+export const createPaymentMethod = async (req, res) => {
+  const label = String(req.body.label || '').trim()
+  const code = String(req.body.code || label)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+
+  if (!label || !code) {
+    removeFile(req.file?.filename)
+    return res.status(400).json({ message: 'Payment method name is required' })
+  }
+
+  const accountName = String(req.body.account_name || '').trim() || null
+  const accountNumber = String(req.body.account_number || '').trim() || null
+  const instructions = String(req.body.instructions || '').trim() || null
+  const requiresReceipt = toBoolFlag(req.body.requires_receipt, true) ? 1 : 0
+  const sortOrder = Number.isInteger(Number(req.body.sort_order)) ? Number(req.body.sort_order) : 0
+  const qrImage = req.file ? req.file.filename : null
+
+  const [existing] = await pool.query('SELECT id FROM payment_methods WHERE code = ?', [code])
+  if (existing.length) {
+    removeFile(qrImage)
+    return res.status(409).json({ message: 'A payment method with that code already exists' })
+  }
+
+  const [result] = await pool.query(
+    `INSERT INTO payment_methods
+       (code, label, account_name, account_number, instructions, qr_image, requires_receipt, is_active, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+    [code, label, accountName, accountNumber, instructions, qrImage, requiresReceipt, sortOrder]
+  )
+
+  await logAction(
+    req.user.id,
+    'Payment method created',
+    `Added payment method "${label}" (${code})`,
+    { next: { id: result.insertId, code, label, requires_receipt: !!requiresReceipt } }
+  )
+
+  res.status(201).json({ id: result.insertId, message: 'Payment method added' })
+}
+
+export const updatePaymentMethod = async (req, res) => {
+  const id = Number(req.params.id)
+  const [[existing]] = await pool.query('SELECT * FROM payment_methods WHERE id = ?', [id])
+  if (!existing) {
+    removeFile(req.file?.filename)
+    return res.status(404).json({ message: 'Payment method not found' })
+  }
+
+  const label = req.body.label !== undefined ? String(req.body.label).trim() : existing.label
+  if (!label) {
+    removeFile(req.file?.filename)
+    return res.status(400).json({ message: 'Payment method label cannot be empty' })
+  }
+
+  const accountName =
+    req.body.account_name !== undefined
+      ? String(req.body.account_name).trim() || null
+      : existing.account_name
+  const accountNumber =
+    req.body.account_number !== undefined
+      ? String(req.body.account_number).trim() || null
+      : existing.account_number
+  const instructions =
+    req.body.instructions !== undefined
+      ? String(req.body.instructions).trim() || null
+      : existing.instructions
+  const requiresReceipt =
+    req.body.requires_receipt !== undefined
+      ? toBoolFlag(req.body.requires_receipt, !!existing.requires_receipt)
+        ? 1
+        : 0
+      : existing.requires_receipt
+  const isActive =
+    req.body.is_active !== undefined
+      ? toBoolFlag(req.body.is_active, !!existing.is_active)
+        ? 1
+        : 0
+      : existing.is_active
+  const sortOrder =
+    req.body.sort_order !== undefined && !Number.isNaN(Number(req.body.sort_order))
+      ? Number(req.body.sort_order)
+      : existing.sort_order
+
+  let qrImage = existing.qr_image
+  if (req.file) {
+    qrImage = req.file.filename
+  } else if (toBoolFlag(req.body.remove_qr, false)) {
+    qrImage = null
+  }
+
+  await pool.query(
+    `UPDATE payment_methods
+     SET label = ?, account_name = ?, account_number = ?, instructions = ?,
+         qr_image = ?, requires_receipt = ?, is_active = ?, sort_order = ?
+     WHERE id = ?`,
+    [label, accountName, accountNumber, instructions, qrImage, requiresReceipt, isActive, sortOrder, id]
+  )
+
+  if (qrImage !== existing.qr_image) removeFile(existing.qr_image)
+
+  await logAction(
+    req.user.id,
+    'Payment method updated',
+    `Updated payment method "${label}" (${existing.code})`,
+    {
+      previous: { label: existing.label, is_active: !!existing.is_active },
+      next: { label, is_active: !!isActive },
+    }
+  )
+
+  res.json({ message: 'Payment method updated' })
+}
+
+export const deletePaymentMethod = async (req, res) => {
+  const id = Number(req.params.id)
+  const [[existing]] = await pool.query('SELECT * FROM payment_methods WHERE id = ?', [id])
+  if (!existing) {
+    return res.status(404).json({ message: 'Payment method not found' })
+  }
+
+  await pool.query('DELETE FROM payment_methods WHERE id = ?', [id])
+  removeFile(existing.qr_image)
+
+  await logAction(
+    req.user.id,
+    'Payment method deleted',
+    `Removed payment method "${existing.label}" (${existing.code})`,
+    { previous: { id: existing.id, code: existing.code, label: existing.label } }
+  )
+
+  res.json({ message: 'Payment method removed' })
 }
 
 /* ================= BOOKING & POLICY RULES ================= */
@@ -166,7 +327,7 @@ export const saveBookingRules = async (req, res) => {
     await logAction(
       req.user.id,
       'Booking & policy rules updated',
-      `Updated booking/reschedule rules (deadline: ${deadlineHrs}h before play, max reschedules: ${maxReschedules})`,
+      `Updated booking/reschedule rules (deadline: ${deadlineHrs}h before play, max reschedules:${maxReschedules})`,
       { previous, next }
     )
   }

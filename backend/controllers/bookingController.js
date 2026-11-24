@@ -21,6 +21,7 @@ const round = (n) => Math.round(n * 100) / 100
 const todayStr = () => new Date().toLocaleDateString('en-CA')
 
 const fmt12 = (t) => {
+  if (!t) return ''
   const h = Number(t.slice(0, 2)) % 24
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
@@ -37,7 +38,7 @@ const genReference = () =>
     .padEnd(5, '0')}`
 
 /* ---------- peak hour pricing helper ---------- */
-const getHourRateInfo = (court, dow, startMin) => {
+export const getHourRateInfo = (court, dow, startMin) => {
   const regularRate = Number(court.hourly_rate)
   const peakRate =
     court.peak_hourly_rate !== null && court.peak_hourly_rate !== undefined
@@ -96,12 +97,12 @@ const calcCourtCostForRanges = (court, date, ranges) => {
   }
 }
 
-/* ---------- cleanup ng mga expired 10-min locks ---------- */
+/* ---------- cleanup expired 10-min locks ---------- */
 const purgeExpiredLocks = async (db) => {
   await db.query(`DELETE FROM bookings WHERE status = 'locked' AND locked_until <= NOW()`)
 }
 
-/* ---------- rules galing sa settings ---------- */
+/* ---------- rules from settings ---------- */
 const getRules = async (db) => {
   const [rows] = await db.query(
     `SELECT setting_key, setting_value FROM settings
@@ -115,35 +116,66 @@ const getRules = async (db) => {
   }
 }
 
-// ilang oras na ang naka-book ng customer sa petsang yan (hindi kasama ang sarili niyang locks)
-const getHoursUsed = async (db, userId, date, excludeLockIds = []) => {
+/* ---------- resolve active payment method from DB (with legacy fallback) ---------- */
+const resolveActivePaymentMethod = async (db, rawMethod) => {
+  const cleanMethod = String(rawMethod || '').trim().toLowerCase()
+  if (!cleanMethod) return null
+
+  const [pmRows] = await db.query(
+    `SELECT id, code, label, requires_receipt, is_active
+     FROM payment_methods
+     WHERE code = ? AND is_active = 1
+     LIMIT 1`,
+    [cleanMethod]
+  )
+  if (pmRows.length > 0) {
+    return {
+      code: pmRows[0].code,
+      label: pmRows[0].label,
+      requires_receipt: !!pmRows[0].requires_receipt,
+    }
+  }
+
+  const rules = await getRules(db)
+  if (cleanMethod === 'cash' && rules.cashEnabled) {
+    return { code: 'cash', label: 'Cash', requires_receipt: false }
+  }
+  if (cleanMethod === 'gcash') {
+    return { code: 'gcash', label: 'GCash', requires_receipt: true }
+  }
+
+  return null
+}
+
+const getHoursUsed = async (db, userId, date, excludeLockId = null) => {
   const params = [userId, date]
   let excludeSql = ''
-  if (excludeLockIds.length) {
-    excludeSql = ` AND id NOT IN (${excludeLockIds.map(() => '?').join(',')})`
-    params.push(...excludeLockIds)
+  if (excludeLockId) {
+    excludeSql = ' AND b.id <> ?'
+    params.push(excludeLockId)
   }
   const [rows] = await db.query(
     `SELECT COALESCE(SUM(
        CASE
-         WHEN TIME_FORMAT(end_time, '%H:%i') = '23:59'
-           THEN (1440 - (HOUR(start_time) * 60 + MINUTE(start_time))) / 60
-         ELSE TIME_TO_SEC(TIMEDIFF(end_time, start_time)) / 3600
+         WHEN TIME_FORMAT(bs.end_time, '%H:%i') = '23:59'
+           THEN (1440 - (HOUR(bs.start_time) * 60 + MINUTE(bs.start_time))) / 60
+         ELSE TIME_TO_SEC(TIMEDIFF(bs.end_time, bs.start_time)) / 3600
        END
      ), 0) AS hrs
-     FROM bookings
-     WHERE user_id = ? AND booking_date = ?
-       AND (status IN ('pending', 'approved', 'completed') OR (status = 'locked' AND locked_until > NOW()))
+     FROM booking_slots bs
+     JOIN bookings b ON b.id = bs.booking_id
+     WHERE b.user_id = ? AND b.booking_date = ?
+       AND (b.status IN ('pending', 'approved', 'completed') OR (b.status = 'locked' AND b.locked_until > NOW()))
        ${excludeSql}`,
     params
   )
   return Number(rows[0].hrs)
 }
 
-/* ---------- mga bakanteng oras ---------- */
-const getSlots = async (db, court, date, excludeLockIds = []) => {
+/* ---------- available slots for a court/date ---------- */
+const getSlots = async (db, court, date, excludeBookingId = null) => {
   const courtId = court.id
-  const dow = new Date(`${date}T00:00:00`).getDay() // 0 = Sunday
+  const dow = new Date(`${date}T00:00:00`).getDay()
 
   const [sched] = await db.query(
     `SELECT TIME_FORMAT(opening_time, '%H:%i') AS open_t,
@@ -164,16 +196,19 @@ const getSlots = async (db, court, date, excludeLockIds = []) => {
 
   const bookParams = [courtId, date]
   let excludeSql = ''
-  if (excludeLockIds.length) {
-    excludeSql = ` AND id NOT IN (${excludeLockIds.map(() => '?').join(',')})`
-    bookParams.push(...excludeLockIds)
+  if (excludeBookingId) {
+    excludeSql = ' AND b.id <> ?'
+    bookParams.push(excludeBookingId)
   }
 
   const [booked] = await db.query(
-    `SELECT TIME_FORMAT(start_time, '%H:%i') AS start_t, TIME_FORMAT(end_time, '%H:%i') AS end_t, status
-     FROM bookings
-     WHERE court_id = ? AND booking_date = ?
-       AND (status IN ('pending', 'approved') OR (status = 'locked' AND locked_until > NOW()))
+    `SELECT TIME_FORMAT(bs.start_time, '%H:%i') AS start_t,
+            TIME_FORMAT(bs.end_time, '%H:%i') AS end_t,
+            b.status
+     FROM booking_slots bs
+     JOIN bookings b ON b.id = bs.booking_id
+     WHERE bs.court_id = ? AND b.booking_date = ?
+       AND (b.status IN ('pending', 'approved', 'completed') OR (b.status = 'locked' AND b.locked_until > NOW()))
        ${excludeSql}`,
     bookParams
   )
@@ -204,7 +239,7 @@ const getSlots = async (db, court, date, excludeLockIds = []) => {
   return { open: true, slots }
 }
 
-/* ---------- rentals na bakante sa mga napiling ranges ---------- */
+/* ---------- available rentals for selected ranges ---------- */
 const getRentalOptionsForRanges = async (db, date, ranges = []) => {
   const [items] = await db.query(
     'SELECT id, name, price, pricing_type, stock FROM rental_items WHERE is_active = 1 ORDER BY id'
@@ -236,81 +271,90 @@ const getRentalOptionsForRanges = async (db, date, ranges = []) => {
   }))
 }
 
-/* ---------- parse lock_ids ---------- */
-const parseLockIds = (rawLockIds, rawLockId) => {
-  let list = []
-  if (rawLockIds) {
-    if (typeof rawLockIds === 'string') {
-      try {
-        list = JSON.parse(rawLockIds)
-      } catch {
-        list = rawLockIds.split(',').map((x) => Number(x.trim()))
-      }
-    } else if (Array.isArray(rawLockIds)) {
-      list = rawLockIds.map(Number)
-    }
-  } else if (rawLockId) {
-    list = [Number(rawLockId)]
-  }
-  return list.filter((n) => Number.isInteger(n) && n > 0)
-}
-
-/* ---------- normalize selected ranges ---------- */
-const parseRanges = (body) => {
-  let rawRanges = body.ranges
-  if (typeof rawRanges === 'string') {
+/* ---------- normalize multi-court & non-consecutive slot selections ---------- */
+export const parseCourtSessions = (body) => {
+  let rawSlots = body.slots
+  if (typeof rawSlots === 'string') {
     try {
-      rawRanges = JSON.parse(rawRanges)
+      rawSlots = JSON.parse(rawSlots)
     } catch {
-      throw new HttpError(400, 'Invalid time ranges')
+      throw new HttpError(400, 'Invalid slots payload')
     }
   }
 
-  let ranges = []
-  if (Array.isArray(rawRanges) && rawRanges.length > 0) {
-    ranges = rawRanges.map((r) => ({
-      start: String(r.start || r.start_time || ''),
-      end: String(r.end || r.end_time || ''),
+  let items = []
+  if (Array.isArray(rawSlots) && rawSlots.length > 0) {
+    items = rawSlots.map((s) => ({
+      court_id: Number(s.court_id),
+      start: String(s.start || s.start_time || ''),
+      end: String(s.end || s.end_time || ''),
     }))
-  } else if (body.start_time && body.end_time) {
-    ranges = [{ start: String(body.start_time), end: String(body.end_time) }]
+  } else {
+    const defaultCourtId = Number(body.court_id)
+    let rawRanges = body.ranges
+    if (typeof rawRanges === 'string') {
+      try {
+        rawRanges = JSON.parse(rawRanges)
+      } catch {
+        throw new HttpError(400, 'Invalid time ranges')
+      }
+    }
+    if (Array.isArray(rawRanges) && rawRanges.length > 0) {
+      items = rawRanges.map((r) => ({
+        court_id: Number(r.court_id || defaultCourtId),
+        start: String(r.start || r.start_time || ''),
+        end: String(r.end || r.end_time || ''),
+      }))
+    } else if (body.start_time && body.end_time) {
+      items = [{ court_id: defaultCourtId, start: String(body.start_time), end: String(body.end_time) }]
+    }
   }
 
-  if (!ranges.length) throw new HttpError(400, 'Choose at least one valid time slot')
+  if (!items.length) throw new HttpError(400, 'Choose at least one valid time slot')
 
-  for (const r of ranges) {
-    if (!TIME.test(r.start) || !TIME.test(r.end) || toMin(r.start) >= endMin(r.end)) {
+  const byCourt = new Map()
+  for (const item of items) {
+    if (!Number.isInteger(item.court_id) || item.court_id < 1) {
+      throw new HttpError(400, 'Valid court is required for each slot')
+    }
+    if (!TIME.test(item.start) || !TIME.test(item.end) || toMin(item.start) >= endMin(item.end)) {
       throw new HttpError(400, 'Choose a valid time')
     }
+    if (!byCourt.has(item.court_id)) byCourt.set(item.court_id, [])
+    byCourt.get(item.court_id).push({ start: item.start, end: item.end })
   }
 
-  const sorted = [...ranges].sort((a, b) => toMin(a.start) - toMin(b.start))
-  const merged = [sorted[0]]
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = merged[merged.length - 1]
-    const cur = sorted[i]
-    if (toMin(cur.start) < endMin(prev.end)) {
-      throw new HttpError(400, 'Selected time slots cannot overlap')
+  const sessions = []
+  for (const [court_id, list] of byCourt.entries()) {
+    const sorted = [...list].sort((a, b) => toMin(a.start) - toMin(b.start))
+    const merged = [sorted[0]]
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = merged[merged.length - 1]
+      const cur = sorted[i]
+      if (toMin(cur.start) < endMin(prev.end)) {
+        throw new HttpError(400, 'Selected time slots on the same court cannot overlap')
+      }
+      if (toMin(cur.start) === endMin(prev.end)) {
+        prev.end = cur.end
+      } else {
+        merged.push({ ...cur })
+      }
     }
-    if (toMin(cur.start) === endMin(prev.end)) {
-      prev.end = cur.end
-    } else {
-      merged.push({ ...cur })
+    for (const rng of merged) {
+      sessions.push({ court_id, start: rng.start, end: rng.end })
     }
   }
-  return merged
+
+  sessions.sort((a, b) => toMin(a.start) - toMin(b.start) || a.court_id - b.court_id)
+  return sessions
 }
 
-/* ---------- input ---------- */
 const parseInput = (body) => {
-  const courtId = Number(body.court_id)
   const date = body.booking_date
-
-  if (!Number.isInteger(courtId) || courtId < 1) throw new HttpError(400, 'Court is required')
   if (!DATE.test(date || '')) throw new HttpError(400, 'A valid date is required')
   if (date < todayStr()) throw new HttpError(400, 'You cannot book a past date')
 
-  const ranges = parseRanges(body)
+  const sessions = parseCourtSessions(body)
 
   let raw = body.rentals || []
   if (typeof raw === 'string') {
@@ -334,19 +378,38 @@ const parseInput = (body) => {
   const rentals = [...merged].map(([item_id, quantity]) => ({ item_id, quantity }))
 
   const promoCode = body.promo_code ? String(body.promo_code).trim().toUpperCase() : ''
-  const lockIds = parseLockIds(body.lock_ids, body.lock_id)
-  return { courtId, date, ranges, rentals, promoCode, lockIds }
+
+  let lockId = body.lock_id ? Number(body.lock_id) : null
+  if (!lockId && body.lock_ids) {
+    try {
+      const arr = typeof body.lock_ids === 'string' ? JSON.parse(body.lock_ids) : body.lock_ids
+      if (Array.isArray(arr) && arr.length > 0) lockId = Number(arr[0])
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return { date, sessions, rentals, promoCode, lockId }
 }
 
-/* ---------- tama ba ang lahat ng oras na pinili? ---------- */
-const assertRanges = async (db, court, { date, ranges }, maxHours, excludeLockIds = []) => {
-  const { open, slots } = await getSlots(db, court, date, excludeLockIds)
-  if (!open) throw new HttpError(409, 'The court is closed on this date')
-
+const assertAndPriceSessions = async (db, courtMap, { date, sessions }, maxHours, excludeBookingId = null) => {
+  const slotsCache = new Map()
   let totalHours = 0
-  for (const r of ranges) {
-    const startM = toMin(r.start)
-    const endM = endMin(r.end)
+  let regularHours = 0
+  let peakHours = 0
+  let regularAmount = 0
+  let peakAmount = 0
+
+  for (const s of sessions) {
+    const court = courtMap.get(s.court_id)
+    if (!slotsCache.has(s.court_id)) {
+      slotsCache.set(s.court_id, await getSlots(db, court, date, excludeBookingId))
+    }
+    const { open, slots } = slotsCache.get(s.court_id)
+    if (!open) throw new HttpError(409, `${court.name} is closed on this date`)
+
+    const startM = toMin(s.start)
+    const endM = endMin(s.end)
     const h = (endM - startM) / 60
     if (!Number.isInteger(h) || h < 1) {
       throw new HttpError(400, 'Booking slots must be in whole hours')
@@ -354,30 +417,42 @@ const assertRanges = async (db, court, { date, ranges }, maxHours, excludeLockId
     totalHours += h
 
     for (let m = startM; m < endM; m += 60) {
-      const slot = slots.find((s) => toMin(s.start) === m)
+      const slot = slots.find((x) => toMin(x.start) === m)
       if (!slot || !slot.available) {
         throw new HttpError(
           409,
           slot?.locked
-            ? 'One of your selected slots is temporarily held by another customer.'
-            : 'One of your selected slots is no longer available. Please pick another slot.'
+            ? `A slot on ${court.name} is temporarily held by another customer.`
+            : `A slot on ${court.name} is no longer available. Please pick another slot.`
         )
       }
     }
+
+    const cost = calcCourtCostForRanges(court, date, [{ start: s.start, end: s.end }])
+    s.court_name = court.name
+    s.court_amount = cost.court_amount
+    regularHours += cost.regular_hours
+    peakHours += cost.peak_hours
+    regularAmount = round(regularAmount + cost.regular_amount)
+    peakAmount = round(peakAmount + cost.peak_amount)
   }
 
   if (totalHours < 1 || totalHours > maxHours) {
     throw new HttpError(400, `Booking must be 1 to ${maxHours} whole hours total`)
   }
-  return totalHours
+
+  return {
+    totalHours,
+    regularHours,
+    peakHours,
+    regularAmount,
+    peakAmount,
+    courtAmount: round(regularAmount + peakAmount),
+  }
 }
 
-/* ---------- presyo ---------- */
-const buildQuote = async (db, court, input, totalHours) => {
-  const breakdown = calcCourtCostForRanges(court, input.date, input.ranges)
-  const courtAmount = breakdown.court_amount
-
-  const options = await getRentalOptionsForRanges(db, input.date, input.ranges)
+const buildQuote = async (db, input, breakdown) => {
+  const options = await getRentalOptionsForRanges(db, input.date, input.sessions)
   const lines = input.rentals.map(({ item_id, quantity }) => {
     const item = options.find((o) => o.id === item_id)
     if (!item) throw new HttpError(400, 'A rental item is no longer available')
@@ -385,7 +460,7 @@ const buildQuote = async (db, court, input, totalHours) => {
       throw new HttpError(409, `Only ${item.available} ${item.name}(s) available for this time`)
     }
     const unit = Number(item.price)
-    const amount = round(unit * quantity * (item.pricing_type === 'per_hour' ? totalHours : 1))
+    const amount = round(unit * quantity * (item.pricing_type === 'per_hour' ? breakdown.totalHours : 1))
     return {
       item_id: item.id,
       name: item.name,
@@ -396,7 +471,7 @@ const buildQuote = async (db, court, input, totalHours) => {
     }
   })
 
-  const subtotal = round(courtAmount + lines.reduce((sum, l) => sum + l.amount, 0))
+  const subtotal = round(breakdown.courtAmount + lines.reduce((sum, l) => sum + l.amount, 0))
 
   let promo = null
   let discount = 0
@@ -415,12 +490,12 @@ const buildQuote = async (db, court, input, totalHours) => {
   }
 
   return {
-    hours: totalHours,
-    regular_hours: breakdown.regular_hours,
-    peak_hours: breakdown.peak_hours,
-    regular_amount: breakdown.regular_amount,
-    peak_amount: breakdown.peak_amount,
-    court_amount: courtAmount,
+    hours: breakdown.totalHours,
+    regular_hours: breakdown.regularHours,
+    peak_hours: breakdown.peakHours,
+    regular_amount: breakdown.regularAmount,
+    peak_amount: breakdown.peakAmount,
+    court_amount: breakdown.courtAmount,
     rentals: lines,
     subtotal,
     discount,
@@ -429,15 +504,20 @@ const buildQuote = async (db, court, input, totalHours) => {
   }
 }
 
-const prepare = async (db, input, userId, lock = false, excludeLockIds = []) => {
+const prepare = async (db, input, userId, lock = false, excludeLockId = null) => {
+  const courtIds = [...new Set(input.sessions.map((s) => s.court_id))]
   const [courts] = await db.query(
-    `SELECT * FROM courts WHERE id = ?${lock ? ' FOR UPDATE' : ''}`,
-    [input.courtId]
+    `SELECT * FROM courts WHERE id IN (${courtIds.map(() => '?').join(',')})${lock ? ' FOR UPDATE' : ''}`,
+    courtIds
   )
-  const court = courts[0]
-  if (!court) throw new HttpError(404, 'Court not found')
-  if (court.status !== 'available') {
-    throw new HttpError(409, 'This court is not available for booking')
+  const courtMap = new Map(courts.map((c) => [c.id, c]))
+
+  for (const cid of courtIds) {
+    const c = courtMap.get(cid)
+    if (!c) throw new HttpError(404, 'Court not found')
+    if (c.status !== 'available') {
+      throw new HttpError(409, `${c.name} is not available for booking`)
+    }
   }
 
   if (lock && input.rentals.length) {
@@ -447,11 +527,11 @@ const prepare = async (db, input, userId, lock = false, excludeLockIds = []) => 
   }
 
   const rules = await getRules(db)
-  const totalHours = await assertRanges(db, court, input, rules.maxPerBooking, excludeLockIds)
+  const breakdown = await assertAndPriceSessions(db, courtMap, input, rules.maxPerBooking, excludeLockId)
 
   if (rules.maxPerDay > 0) {
-    const used = await getHoursUsed(db, userId, input.date, excludeLockIds)
-    if (used + totalHours > rules.maxPerDay) {
+    const used = await getHoursUsed(db, userId, input.date, excludeLockId)
+    if (used + breakdown.totalHours > rules.maxPerDay) {
       throw new HttpError(
         409,
         `You can book up to ${rules.maxPerDay} hours per day. You already have ${used} hour(s) on this date.`
@@ -459,8 +539,8 @@ const prepare = async (db, input, userId, lock = false, excludeLockIds = []) => 
     }
   }
 
-  const quote = await buildQuote(db, court, input, totalHours)
-  return { court, quote }
+  const quote = await buildQuote(db, input, breakdown)
+  return { courtMap, quote }
 }
 
 /* ================= CONTROLLERS ================= */
@@ -470,7 +550,7 @@ export const getAvailability = async (req, res) => {
 
   const courtId = Number(req.query.court_id)
   const date = req.query.date
-  const excludeLockIds = parseLockIds(req.query.lock_ids, req.query.lock_id)
+  const excludeLockId = req.query.lock_id ? Number(req.query.lock_id) : null
 
   if (!Number.isInteger(courtId) || !DATE.test(date || '')) {
     throw new HttpError(400, 'Court and date are required')
@@ -494,7 +574,7 @@ export const getAvailability = async (req, res) => {
   }
 
   if (rules.maxPerDay > 0) {
-    const used = await getHoursUsed(pool, req.user.id, date, excludeLockIds)
+    const used = await getHoursUsed(pool, req.user.id, date, excludeLockId)
     const remaining = rules.maxPerDay - used
     if (remaining <= 0) {
       return res.json({
@@ -507,7 +587,7 @@ export const getAvailability = async (req, res) => {
     maxHours = Math.min(maxHours, remaining)
   }
 
-  const result = await getSlots(pool, court, date, excludeLockIds)
+  const result = await getSlots(pool, court, date, excludeLockId)
   res.json({
     ...result,
     reason: result.open ? '' : 'The court is closed on this date',
@@ -516,13 +596,14 @@ export const getAvailability = async (req, res) => {
 }
 
 export const getRentals = async (req, res) => {
-  const { date, start, end, ranges } = req.query
+  const { date, start, end, ranges, slots } = req.query
   if (!DATE.test(date || '')) return res.json(await getRentalOptionsForRanges(pool, null, []))
 
   let parsed = []
-  if (ranges) {
+  const rawJson = slots || ranges
+  if (rawJson) {
     try {
-      const arr = JSON.parse(ranges)
+      const arr = JSON.parse(rawJson)
       if (Array.isArray(arr)) parsed = arr.filter((r) => TIME.test(r.start || '') && TIME.test(r.end || ''))
     } catch {
       /* ignore */
@@ -537,11 +618,11 @@ export const getRentals = async (req, res) => {
 export const quoteBooking = async (req, res) => {
   await purgeExpiredLocks(pool)
   const input = parseInput(req.body)
-  const { quote } = await prepare(pool, input, req.user.id, false, input.lockIds)
+  const { quote } = await prepare(pool, input, req.user.id, false, input.lockId)
   res.json(quote)
 }
 
-/* ---------- 10-MINUTE TEMPORARY SLOT LOCK ---------- */
+/* ---------- 10-MINUTE TEMPORARY SLOT LOCK (SINGLE PARENT BOOKING + BOOKING_SLOTS) ---------- */
 export const lockSlot = async (req, res) => {
   const conn = await pool.getConnection()
   try {
@@ -551,45 +632,57 @@ export const lockSlot = async (req, res) => {
 
     await conn.query(`DELETE FROM bookings WHERE user_id = ? AND status = 'locked'`, [req.user.id])
 
-    const { court } = await prepare(conn, input, req.user.id, true)
+    const { quote } = await prepare(conn, input, req.user.id, true)
 
-    const lockIds = []
-    for (const rng of input.ranges) {
-      const rngCourtAmt = calcCourtCostForRanges(court, input.date, [rng]).court_amount
-
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const ref = genReference()
-        try {
-          const [result] = await conn.query(
-            `INSERT INTO bookings
-               (reference_no, user_id, court_id, booking_date, start_time, end_time,
-                total_amount, discount_amount, payment_method, payment_status, status, locked_until)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'gcash', 'unpaid', 'locked', DATE_ADD(NOW(), INTERVAL ? MINUTE))`,
-            [
-              ref,
-              req.user.id,
-              input.courtId,
-              input.date,
-              rng.start,
-              toDbTime(rng.end),
-              rngCourtAmt,
-              LOCK_MINUTES,
-            ]
-          )
-          lockIds.push(result.insertId)
-          break
-        } catch (err) {
-          if (err.code !== 'ER_DUP_ENTRY' || attempt === 4) throw err
-        }
+    const primarySession = input.sessions[0]
+    const lastSession = input.sessions[input.sessions.length - 1]
+    let lockId
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const ref = genReference()
+      try {
+        const [result] = await conn.query(
+          `INSERT INTO bookings
+             (reference_no, user_id, court_id, booking_date, start_time, end_time,
+              total_amount, discount_amount, payment_method, payment_status, status, locked_until)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'gcash', 'unpaid', 'locked', DATE_ADD(NOW(), INTERVAL ? MINUTE))`,
+          [
+            ref,
+            req.user.id,
+            primarySession.court_id,
+            input.date,
+            primarySession.start,
+            toDbTime(lastSession.end),
+            quote.court_amount,
+            LOCK_MINUTES,
+          ]
+        )
+        lockId = result.insertId
+        break
+      } catch (err) {
+        if (err.code !== 'ER_DUP_ENTRY' || attempt === 4) throw err
       }
     }
 
-    const [[row]] = await conn.query(`SELECT locked_until FROM bookings WHERE id = ?`, [lockIds[0]])
+    await conn.query(
+      `INSERT INTO booking_slots (booking_id, court_id, start_time, end_time, rate_amount)
+       VALUES ?`,
+      [
+        input.sessions.map((s) => [
+          lockId,
+          s.court_id,
+          s.start,
+          toDbTime(s.end),
+          s.court_amount,
+        ]),
+      ]
+    )
+
+    const [[row]] = await conn.query(`SELECT locked_until FROM bookings WHERE id = ?`, [lockId])
     await conn.commit()
 
     res.status(201).json({
-      lock_id: lockIds[0],
-      lock_ids: lockIds,
+      lock_id: lockId,
+      lock_ids: [lockId],
       locked_until: row.locked_until,
       expires_in_seconds: LOCK_MINUTES * 60,
     })
@@ -599,6 +692,64 @@ export const lockSlot = async (req, res) => {
   } finally {
     conn.release()
   }
+}
+export const getBookingPass = async (req, res) => {
+  const ref = String(req.params.referenceNo || '').trim().toUpperCase()
+  if (!ref) {
+    throw new HttpError(400, 'Reference number is required')
+  }
+
+  const [rows] = await pool.query(
+    `SELECT b.id, b.reference_no, b.booking_date, b.start_time, b.end_time,
+            b.total_amount, b.discount_amount, b.payment_method, b.payment_status, b.status,
+            c.name AS court_name
+     FROM bookings b
+     LEFT JOIN courts c ON c.id = b.court_id
+     WHERE b.reference_no = ? AND b.status <> 'locked'
+     LIMIT 1`,
+    [ref]
+  )
+
+  const booking = rows[0]
+  if (!booking) {
+    throw new HttpError(404, 'Booking pass not found')
+  }
+
+  const [slotRows] = await pool.query(
+    `SELECT bs.court_id, c.name AS court_name,
+            TIME_FORMAT(bs.start_time, '%H:%i') AS start_time,
+            TIME_FORMAT(bs.end_time, '%H:%i') AS end_time
+     FROM booking_slots bs
+     LEFT JOIN courts c ON c.id = bs.court_id
+     WHERE bs.booking_id = ?
+     ORDER BY bs.start_time ASC, bs.id ASC`,
+    [booking.id]
+  )
+
+  const [venueRows] = await pool.query(
+    `SELECT setting_key, setting_value FROM settings
+     WHERE setting_key IN ('venue_name', 'venue_address', 'venue_note')`
+  )
+  const venueMap = Object.fromEntries(venueRows.map((r) => [r.setting_key, r.setting_value || '']))
+
+  res.json({
+    reference_no: booking.reference_no,
+    status: booking.status,
+    payment_status: booking.payment_status,
+    payment_method: booking.payment_method,
+    total_amount: Number(booking.total_amount),
+    discount_amount: Number(booking.discount_amount || 0),
+    booking_date: booking.booking_date,
+    start_time: String(booking.start_time || '').slice(0, 5),
+    end_time: String(booking.end_time || '').slice(0, 5),
+    court_name: booking.court_name || 'Court',
+    slots: slotRows,
+    venue: {
+      name: venueMap.venue_name || 'PickleHub',
+      address: venueMap.venue_address || '',
+      note: venueMap.venue_note || '',
+    },
+  })
 }
 
 export const releaseLock = async (req, res) => {
@@ -617,186 +768,188 @@ export const releaseLock = async (req, res) => {
   res.json({ message: 'Lock released' })
 }
 
+/* ---------- CREATE SINGLE RESERVATION (1 REFERENCE NO. FOR ALL SELECTED SLOTS) ---------- */
 export const createBooking = async (req, res) => {
   const conn = await pool.getConnection()
   try {
     const input = parseInput(req.body)
-    const method = req.body.payment_method
+    const activePm = await resolveActivePaymentMethod(pool, req.body.payment_method)
 
-    if (!['gcash', 'cash'].includes(method)) {
-      throw new HttpError(400, 'Choose a payment method')
+    if (!activePm) {
+      throw new HttpError(400, 'Choose an active payment method')
     }
     if (req.body.policy_accepted !== 'true' && req.body.policy_accepted !== true) {
       throw new HttpError(400, 'Please read and agree to the No-Refund and Rescheduling Policy')
     }
-    if (method === 'cash' && !(await getRules(pool)).cashEnabled) {
-      throw new HttpError(400, 'Cash payments are not accepted. Please pay through GCash.')
-    }
-    if (method === 'gcash' && !req.file) {
-      throw new HttpError(400, 'Please upload your GCash payment screenshot')
+    if (activePm.requires_receipt && !req.file) {
+      throw new HttpError(400, `Please upload your ${activePm.label} payment screenshot`)
     }
 
     await conn.beginTransaction()
     await purgeExpiredLocks(conn)
 
-    let validLockIds = []
-    if (input.lockIds.length) {
+    let validLock = null
+    if (input.lockId) {
       const [locks] = await conn.query(
         `SELECT id, reference_no FROM bookings
-         WHERE id IN (${input.lockIds.map(() => '?').join(',')})
-           AND user_id = ? AND status = 'locked' AND locked_until > NOW()
-         ORDER BY id ASC
+         WHERE id = ? AND user_id = ? AND status = 'locked' AND locked_until > NOW()
          FOR UPDATE`,
-        [...input.lockIds, req.user.id]
+        [input.lockId, req.user.id]
       )
-      if (locks.length !== input.lockIds.length) {
+      if (!locks.length) {
         throw new HttpError(
           409,
           'Your 10-minute slot hold has expired. Please re-select your time slot.'
         )
       }
-      validLockIds = locks
+      validLock = locks[0]
     }
 
-    const { court, quote } = await prepare(
-      conn,
-      input,
-      req.user.id,
-      true,
-      validLockIds.map((l) => l.id)
-    )
+    const { quote } = await prepare(conn, input, req.user.id, true, validLock?.id || null)
 
-    const receipt = method === 'gcash' ? req.file.filename : null
-    const paymentStatus = method === 'gcash' ? 'pending' : 'unpaid'
+    const receipt = activePm.requires_receipt ? req.file.filename : null
+    const paymentStatus = activePm.requires_receipt ? 'pending' : 'unpaid'
+    const primarySession = input.sessions[0]
+    const lastSession = input.sessions[input.sessions.length - 1]
 
-    const createdBookings = []
-    const rentalsSum = round(quote.rentals.reduce((s, r) => s + r.amount, 0))
+    let bookingId
+    let reference
 
-    for (let idx = 0; idx < input.ranges.length; idx++) {
-      const rng = input.ranges[idx]
-      const rngCourtAmt = calcCourtCostForRanges(court, input.date, [rng]).court_amount
+    if (validLock) {
+      bookingId = validLock.id
+      reference = validLock.reference_no
 
-      const isFirst = idx === 0
-      const rowTotal = isFirst
-        ? round(rngCourtAmt + rentalsSum - quote.discount)
-        : rngCourtAmt
-      const rowDiscount = isFirst ? quote.discount : 0
-      const rowPromoId = isFirst ? quote.promo?.id ?? null : null
-
-      let bookingId
-      let reference
-
-      if (validLockIds[idx]) {
-        bookingId = validLockIds[idx].id
-        reference = validLockIds[idx].reference_no
-
-        await conn.query(
-          `UPDATE bookings
-           SET promo_id = ?, booking_date = ?, start_time = ?, end_time = ?,
-               total_amount = ?, discount_amount = ?, payment_method = ?,
-               payment_receipt = ?, payment_status = ?, status = 'pending',
-               policy_accepted_at = NOW(), locked_until = NULL, created_at = NOW()
-           WHERE id = ?`,
-          [
-            rowPromoId, input.date, rng.start, toDbTime(rng.end),
-            rowTotal, rowDiscount, method, receipt, paymentStatus, bookingId,
-          ]
-        )
-      } else {
-        for (let attempt = 0; attempt < 5; attempt++) {
-          reference = genReference()
-          try {
-            const [result] = await conn.query(
-              `INSERT INTO bookings
-                 (reference_no, user_id, court_id, promo_id, booking_date, start_time, end_time,
-                  total_amount, discount_amount, payment_method, payment_receipt, payment_status,
-                  status, policy_accepted_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
-              [
-                reference, req.user.id, input.courtId, rowPromoId,
-                input.date, rng.start, toDbTime(rng.end),
-                rowTotal, rowDiscount, method, receipt, paymentStatus,
-              ]
-            )
-            bookingId = result.insertId
-            break
-          } catch (err) {
-            if (err.code !== 'ER_DUP_ENTRY' || attempt === 4) throw err
-          }
+      await conn.query(
+        `UPDATE bookings
+         SET court_id = ?, promo_id = ?, booking_date = ?, start_time = ?, end_time = ?,
+             total_amount = ?, discount_amount = ?, payment_method = ?,
+             payment_receipt = ?, payment_status = ?, status = 'pending',
+             policy_accepted_at = NOW(), locked_until = NULL, created_at = NOW()
+         WHERE id = ?`,
+        [
+          primarySession.court_id,
+          quote.promo?.id ?? null,
+          input.date,
+          primarySession.start,
+          toDbTime(lastSession.end),
+          quote.total,
+          quote.discount,
+          activePm.code,
+          receipt,
+          paymentStatus,
+          bookingId,
+        ]
+      )
+      await conn.query('DELETE FROM booking_slots WHERE booking_id = ?', [bookingId])
+    } else {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        reference = genReference()
+        try {
+          const [result] = await conn.query(
+            `INSERT INTO bookings
+               (reference_no, user_id, court_id, promo_id, booking_date, start_time, end_time,
+                total_amount, discount_amount, payment_method, payment_receipt, payment_status,
+                status, policy_accepted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
+            [
+              reference,
+              req.user.id,
+              primarySession.court_id,
+              quote.promo?.id ?? null,
+              input.date,
+              primarySession.start,
+              toDbTime(lastSession.end),
+              quote.total,
+              quote.discount,
+              activePm.code,
+              receipt,
+              paymentStatus,
+            ]
+          )
+          bookingId = result.insertId
+          break
+        } catch (err) {
+          if (err.code !== 'ER_DUP_ENTRY' || attempt === 4) throw err
         }
       }
-
-      if (isFirst && quote.rentals.length) {
-        await conn.query(
-          `INSERT INTO booking_rentals
-             (booking_id, rental_item_id, item_name, quantity, unit_price, pricing_type, amount)
-           VALUES ?`,
-          [
-            quote.rentals.map((l) => [
-              bookingId, l.item_id, l.name, l.quantity, l.unit_price, l.pricing_type, l.amount,
-            ]),
-          ]
-        )
-      }
-
-      createdBookings.push({
-        id: bookingId,
-        reference_no: reference,
-        start_time: rng.start,
-        end_time: rng.end,
-        total_amount: rowTotal,
-      })
     }
 
-    if (validLockIds.length > input.ranges.length) {
-      const extraIds = validLockIds.slice(input.ranges.length).map((l) => l.id)
+    await conn.query(
+      `INSERT INTO booking_slots (booking_id, court_id, start_time, end_time, rate_amount)
+       VALUES ?`,
+      [
+        input.sessions.map((s) => [
+          bookingId,
+          s.court_id,
+          s.start,
+          toDbTime(s.end),
+          s.court_amount,
+        ]),
+      ]
+    )
+
+    if (quote.rentals.length) {
       await conn.query(
-        `DELETE FROM bookings WHERE id IN (${extraIds.map(() => '?').join(',')})`,
-        extraIds
+        `INSERT INTO booking_rentals
+           (booking_id, rental_item_id, item_name, quantity, unit_price, pricing_type, amount)
+         VALUES ?`,
+        [
+          quote.rentals.map((l) => [
+            bookingId,
+            l.item_id,
+            l.name,
+            l.quantity,
+            l.unit_price,
+            l.pricing_type,
+            l.amount,
+          ]),
+        ]
       )
     }
 
     await conn.commit()
 
-    const refsText = createdBookings.map((b) => b.reference_no).join(', ')
-    const rangesText = input.ranges
-      .map((r) => `${fmt12(r.start)}-${fmt12(r.end)}`)
+    const rangesText = input.sessions
+      .map((s) => `${s.court_name}: ${fmt12(s.start)}-${fmt12(s.end)}`)
       .join(', ')
 
     await logActivity({
       userId: req.user.id,
       action: 'Booking created',
-      description: `Booked ${court.name} on ${input.date} (${rangesText}) [${refsText}]`,
-      next: { reference_no: refsText, total: quote.total, payment_method: method },
+      description: `Booked ${reference} on ${input.date} (${rangesText})`,
+      next: { reference_no: reference, total: quote.total, payment_method: activePm.code },
     })
 
-    if (method === 'cash') removeFile(req.file?.filename)
+    if (!activePm.requires_receipt) removeFile(req.file?.filename)
 
     const [[customer]] = await pool.query(
       'SELECT full_name, email FROM users WHERE id = ?',
       [req.user.id]
     )
     if (customer) {
-      for (const b of createdBookings) {
-        sendBookingEmail({
-          to: customer.email,
-          customerName: customer.full_name,
-          type: 'submitted',
-          referenceNo: b.reference_no,
-          courtName: court.name,
-          bookingDate: input.date,
-          startTime: b.start_time,
-          endTime: b.end_time,
-          totalAmount: b.total_amount,
-          paymentMethod: method,
-        })
-      }
+      const courtSummary = [...new Set(input.sessions.map((s) => s.court_name))].join(', ')
+      const scheduleSummary = input.sessions
+        .map((s) => `${s.court_name} (${fmt12(s.start)} – ${fmt12(s.end)})`)
+        .join(' · ')
+
+      sendBookingEmail({
+        to: customer.email,
+        customerName: customer.full_name,
+        type: 'submitted',
+        referenceNo: reference,
+        courtName: courtSummary,
+        bookingDate: input.date,
+        startTime: primarySession.start,
+        endTime: lastSession.end,
+        scheduleSummary,
+        totalAmount: quote.total,
+        paymentMethod: activePm.code,
+      })
     }
 
     res.status(201).json({
       message: 'Booking submitted',
-      reference_no: refsText,
-      bookings: createdBookings,
+      reference_no: reference,
       total_amount: quote.total,
     })
   } catch (err) {

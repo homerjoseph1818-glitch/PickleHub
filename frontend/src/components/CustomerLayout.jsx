@@ -2,12 +2,11 @@ import { useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import {
   LayoutDashboard, CalendarDays, ClipboardList, History, Menu, X,
-  PanelLeftClose, PanelLeftOpen, User,
+  PanelLeftClose, PanelLeftOpen, User, FileText,
 } from 'lucide-react'
 import Avatar from './Avatar'
 import { useAuth } from '../context/AuthContext'
 import LogoutButton from './LogoutButton'
-
 
 // Dagdag ka lang ng isang line dito kapag may bagong customer page
 const links = [
@@ -16,6 +15,7 @@ const links = [
   { to: '/reservations', label: 'My Reservations', icon: ClipboardList },
   { to: '/history', label: 'Booking History', icon: History },
   { to: '/profile', label: 'My Profile', icon: User },
+  { to: '/terms', label: 'Terms & Conditions', icon: FileText },
 ]
 
 export default function CustomerLayout() {

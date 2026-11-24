@@ -6,12 +6,15 @@ import {
   CalendarCheck2,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Hash,
   Hourglass,
   Info,
   Sparkles,
+  Tag,
 } from 'lucide-react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
@@ -37,10 +40,14 @@ export default function Home() {
   const { user } = useAuth()
   const [bookings, setBookings] = useState([])
   const [courts, setCourts] = useState([])
+  const [promos, setPromos] = useState([])
+  const [promoIndex, setPromoIndex] = useState(0)
+  const [promoPaused, setPromoPaused] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [venue, setVenue] = useState(null)
   const [copiedRef, setCopiedRef] = useState(false)
+  const [copiedPromo, setCopiedPromo] = useState('')
 
   const now = new Date()
   const firstName = user.full_name.split(' ')[0]
@@ -50,15 +57,28 @@ export default function Home() {
       api.get('/bookings/mine'),
       api.get('/courts'),
       api.get('/settings/location').catch(() => ({ data: null })),
+      api.get('/pricing/promos/active').catch(() => ({ data: [] })),
     ])
-      .then(([b, c, v]) => {
+      .then(([b, c, v, p]) => {
         setBookings(b.data)
         setCourts(c.data)
         setVenue(v.data)
+        const list = Array.isArray(p.data) ? p.data : []
+        setPromos(list)
+        setPromoIndex(0)
       })
       .catch((err) => setError(err.response?.data?.message || 'Failed to load'))
       .finally(() => setLoading(false))
   }, [])
+
+  // Auto-swipe / auto-slide promos every 4 seconds
+  useEffect(() => {
+    if (promos.length <= 1 || promoPaused) return
+    const timer = setInterval(() => {
+      setPromoIndex((prev) => (prev + 1) % promos.length)
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [promos.length, promoPaused])
 
   const copyRef = (e, ref) => {
     e.preventDefault()
@@ -68,7 +88,13 @@ export default function Home() {
     setTimeout(() => setCopiedRef(false), 1500)
   }
 
-  // Tugma sa My Reservations: hindi pa nag-i-start ang oras
+  const copyPromoCode = (code) => {
+    if (!code) return
+    navigator.clipboard?.writeText(code).catch(() => {})
+    setCopiedPromo(code)
+    setTimeout(() => setCopiedPromo(''), 1500)
+  }
+
   const isNotStarted = (b) => new Date(`${b.booking_date}T${b.start_time}:00`) > now
   const isOngoing = (b) =>
     b.status === 'approved' &&
@@ -99,13 +125,13 @@ export default function Home() {
       return 'Your session is currently in progress. Have a great game!'
     }
     if (nextPhase === 'pending') {
-      return next.payment_method === 'gcash'
-        ? 'Waiting for admin to verify your GCash payment and approve your slot.'
-        : 'Waiting for admin approval. You will pay at the venue upon arrival.'
+      return next.payment_method === 'cash'
+        ? 'Waiting for admin approval. You will pay at the venue upon arrival.'
+        : 'Waiting for admin to verify your payment and approve your slot.'
     }
     return next.payment_method === 'cash' && next.payment_status === 'unpaid'
       ? `Confirmed! Please prepare ${money(next.total_amount)} for cash payment at the venue.`
-      : 'Confirmed! Present your reference number at the front desk when you arrive.'
+      : 'Confirmed! Present your QR pass or reference number at the front desk when you arrive.'
   }
 
   const stats = [
@@ -153,7 +179,7 @@ export default function Home() {
   const availableCourts = courts.filter((c) => c.status === 'available').slice(0, 3)
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-6 pb-8">
       {/* Welcome Banner */}
       <section className="bg-green-900 text-white border border-green-500/30 rounded-2xl p-6 sm:p-8 shadow-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -226,6 +252,140 @@ export default function Home() {
               )
             })}
           </section>
+
+          {/* Auto-Swiping Active Promo Carousel */}
+          {promos.length > 0 && (
+            <section
+              onMouseEnter={() => setPromoPaused(true)}
+              onMouseLeave={() => setPromoPaused(false)}
+              className="bg-green-900 text-white border border-green-500/30 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4 overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    Special Offers
+                  </p>
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Active Promos
+                  </h2>
+                </div>
+
+                {promos.length > 1 && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPromoIndex((prev) => (prev - 1 + promos.length) % promos.length)
+                      }
+                      aria-label="Previous promo"
+                      className="h-8 w-8 rounded-xl bg-green-950 border border-green-700 hover:border-green-400 flex items-center justify-center text-green-200 transition cursor-pointer"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPromoIndex((prev) => (prev + 1) % promos.length)}
+                      aria-label="Next promo"
+                      className="h-8 w-8 rounded-xl bg-green-950 border border-green-700 hover:border-green-400 flex items-center justify-center text-green-200 transition cursor-pointer"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Sliding Track */}
+              <div className="overflow-hidden rounded-2xl">
+                <div
+                  className="flex transition-transform duration-500 ease-out"
+                  style={{ transform: `translateX(-${promoIndex * 100}%)` }}
+                >
+                  {promos.map((p) => {
+                    const discountText =
+                      p.discount_type === 'percentage'
+                        ? `${Number(p.discount_value)}% OFF`
+                        : `${money(p.discount_value)} OFF`
+                    const isCopied = copiedPromo === p.code
+
+                    return (
+                      <div key={p.id || p.code} className="w-full shrink-0 px-0.5">
+                        <div className="bg-gradient-to-r from-green-950 via-green-950/95 to-emerald-950 border border-amber-400/40 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="space-y-2 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold bg-amber-400 text-green-950 px-3 py-1 rounded-full">
+                                <Tag size={12} /> {discountText}
+                              </span>
+                              {p.end_date && (
+                                <span className="text-xs text-green-300/85">
+                                  Valid until {fmtDate(p.end_date)}
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="text-lg sm:text-2xl font-bold text-white truncate">
+                              {p.name || p.code}
+                            </h3>
+                            <p className="text-xs sm:text-sm text-green-200/85">
+                              Apply promo code{' '}
+                              <span className="font-mono font-bold text-green-300">{p.code}</span>{' '}
+                              at checkout to claim this discount.
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => copyPromoCode(p.code)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-green-500/50 bg-green-900 hover:bg-green-800 text-green-100 text-xs sm:text-sm font-semibold px-4 py-2.5 transition cursor-pointer"
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check size={14} className="text-green-400" />
+                                  Copied!
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={14} />
+                                  {p.code}
+                                </>
+                              )}
+                            </button>
+
+                            <Link
+                              to="/book"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-green-500 hover:bg-green-400 text-green-950 text-xs sm:text-sm font-bold px-4 py-2.5 transition shadow-sm"
+                            >
+                              Book Now
+                              <ArrowUpRight size={15} />
+                            </Link>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Dots Indicator */}
+              {promos.length > 1 && (
+                <div className="flex items-center justify-center gap-1.5 pt-1">
+                  {promos.map((p, idx) => (
+                    <button
+                      key={p.id || idx}
+                      type="button"
+                      onClick={() => setPromoIndex(idx)}
+                      aria-label={`Slide ${idx + 1}`}
+                      className={`h-2 rounded-full transition-all cursor-pointer ${
+                        idx === promoIndex
+                          ? 'w-6 bg-amber-400'
+                          : 'w-2 bg-green-700 hover:bg-green-500'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Current / Next Reservation Card */}
           <section className="bg-green-900 text-white border border-green-500/30 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
@@ -314,7 +474,6 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Actionable Status Reminder */}
                 <div className="flex items-center gap-2 text-xs text-green-200/90 bg-green-900/60 border border-green-500/20 rounded-lg px-3 py-2">
                   <Info size={14} className="text-green-400 shrink-0" />
                   <span>{nextHint()}</span>

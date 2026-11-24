@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Download,
   Flame,
@@ -12,6 +10,7 @@ import {
   Minus,
   Plus,
   ShieldAlert,
+  Trash2,
 } from 'lucide-react'
 import api from '../services/api'
 import { downloadBookingReceipt } from '../utils/downloadReceipt'
@@ -36,19 +35,33 @@ const fmtCountdown = (sec) => {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-const groupSlotsToRanges = (starts) => {
-  const sorted = [...starts].sort((a, b) => toMin(a) - toMin(b))
-  const ranges = []
-  for (const s of sorted) {
-    const m = toMin(s)
-    const last = ranges[ranges.length - 1]
-    if (last && toMin(last.end) === m) {
-      last.end = toTime(m + 60)
-    } else {
-      ranges.push({ start: s, end: toTime(m + 60) })
+const groupSelectionsToSessions = (selections) => {
+  const byCourt = new Map()
+  for (const item of selections) {
+    const cid = Number(item.court_id)
+    if (!byCourt.has(cid)) byCourt.set(cid, [])
+    byCourt.get(cid).push(item)
+  }
+
+  const sessions = []
+  for (const [court_id, items] of byCourt.entries()) {
+    const sorted = [...items].sort((a, b) => toMin(a.start) - toMin(b.start))
+    for (const s of sorted) {
+      const m = toMin(s.start)
+      const last = sessions[sessions.length - 1]
+      if (last && last.court_id === court_id && toMin(last.end) === m) {
+        last.end = toTime(m + 60)
+      } else {
+        sessions.push({
+          court_id,
+          court_name: s.court_name,
+          start: s.start,
+          end: toTime(m + 60),
+        })
+      }
     }
   }
-  return ranges
+  return sessions.sort((a, b) => toMin(a.start) - toMin(b.start) || a.court_id - b.court_id)
 }
 
 const STEPS = ['Date & time', 'Rentals', 'Review & pay']
@@ -62,14 +75,11 @@ const ghostBtn =
   'border border-green-500/40 text-green-100 hover:bg-green-800 rounded-xl px-6 py-2.5 font-semibold transition cursor-pointer'
 const stepBtn =
   'h-9 w-9 rounded-lg border border-green-500/40 flex items-center justify-center hover:bg-green-800 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer'
-const arrowBtn =
-  'h-10 w-10 shrink-0 rounded-full bg-green-950 border border-green-500/50 flex items-center justify-center text-green-100 active:scale-95 transition-opacity cursor-pointer'
 
 export default function Booking() {
   const { courtId } = useParams()
   const navigate = useNavigate()
   const today = new Date().toLocaleDateString('en-CA')
-  const touchX = useRef(null)
 
   const [courts, setCourts] = useState([])
   const [courtsLoaded, setCourtsLoaded] = useState(false)
@@ -92,7 +102,7 @@ export default function Booking() {
   const [date, setDate] = useState(today)
   const [avail, setAvail] = useState(null)
   const [availLoading, setAvailLoading] = useState(false)
-  const [selectedSlots, setSelectedSlots] = useState([])
+  const [selectedItems, setSelectedItems] = useState([])
   const [slotHint, setSlotHint] = useState('')
 
   // step 2
@@ -108,7 +118,8 @@ export default function Booking() {
   const [pay, setPay] = useState({
     gcash_name: '', gcash_number: '', gcash_qr: '', cash_enabled: true,
   })
-  const [method, setMethod] = useState('gcash')
+  const [paymentMethods, setPaymentMethods] = useState([])
+  const [method, setMethod] = useState('')
   const [copied, setCopied] = useState(false)
   const [receipt, setReceipt] = useState(null)
   const [receiptPreview, setReceiptPreview] = useState(null)
@@ -118,38 +129,66 @@ export default function Booking() {
   const [done, setDone] = useState(null)
 
   const court = courts.find((c) => String(c.id) === String(courtId))
+  const usableCourts = courts.filter((c) => c.status === 'available')
   const slots = avail?.slots || []
   const maxH = avail?.max_hours ?? 4
 
-  const selectedRanges = groupSlotsToRanges(selectedSlots)
-  const totalHours = selectedSlots.length
-  const rangesSummaryText = selectedRanges
-    .map((r) => `${fmt12(r.start)} – ${fmt12(r.end)}`)
-    .join(', ')
+  const sessions = groupSelectionsToSessions(selectedItems)
+  const totalHours = selectedItems.length
+  const selectedPeakCount = selectedItems.filter((s) => s.is_peak).length
+  const estimatedCourtFee = selectedItems.reduce((sum, s) => sum + Number(s.rate ?? 0), 0)
 
-  const selectedSlotObjs = selectedSlots
-    .map((st) => slots.find((s) => s.start === st))
-    .filter(Boolean)
-  const selectedPeakCount = selectedSlotObjs.filter((s) => s.is_peak).length
-  const estimatedCourtFee = selectedSlotObjs.reduce(
-    (sum, s) => sum + Number(s.rate ?? court?.hourly_rate ?? 0),
-    0
-  )
-
-  const usable = courts.filter((c) => c.status === 'available')
-  const courtIdx = usable.findIndex((c) => String(c.id) === String(courtId))
-  const canSwitch = usable.length > 1 || (usable.length === 1 && courtIdx === -1)
-  const showArrows = step === 1 && canSwitch
+  const distinctCourtNames = [...new Set(sessions.map((s) => s.court_name))]
+  const sessionsSummaryText = sessions
+    .map((s) => `${s.court_name}: ${fmt12(s.start)} – ${fmt12(s.end)}`)
+    .join(' · ')
 
   const rentalsPayload = Object.entries(qty)
     .filter(([, q]) => q > 0)
     .map(([id, q]) => ({ item_id: Number(id), quantity: q }))
 
   const gcashReady = !!(pay.gcash_qr || pay.gcash_number)
-  const methods = [
-    ...(gcashReady ? [{ key: 'gcash', label: 'GCash' }] : []),
-    ...(pay.cash_enabled ? [{ key: 'cash', label: 'Cash' }] : []),
-  ]
+  const methods =
+    paymentMethods.length > 0
+      ? paymentMethods.map((pm) => ({
+          key: pm.code,
+          label: pm.label,
+          accountName: pm.account_name || '',
+          accountNumber: pm.account_number || '',
+          instructions: pm.instructions || '',
+          qrImage: pm.qr_image || '',
+          requiresReceipt: !!pm.requires_receipt,
+        }))
+      : [
+          ...(gcashReady
+            ? [
+                {
+                  key: 'gcash',
+                  label: 'GCash',
+                  accountName: pay.gcash_name || '',
+                  accountNumber: pay.gcash_number || '',
+                  instructions: '',
+                  qrImage: pay.gcash_qr || '',
+                  requiresReceipt: true,
+                },
+              ]
+            : []),
+          ...(pay.cash_enabled
+            ? [
+                {
+                  key: 'cash',
+                  label: 'Cash',
+                  accountName: '',
+                  accountNumber: '',
+                  instructions: '',
+                  qrImage: '',
+                  requiresReceipt: false,
+                },
+              ]
+            : []),
+        ]
+
+  const selectedMethodObj = methods.find((m) => m.key === method) || null
 
   const clearLock = async (idsToRelease = lockIds) => {
     setLockIds([])
@@ -169,13 +208,19 @@ export default function Booking() {
       .get('/bookings/availability', { params: { court_id: courtId, date: targetDate } })
       .then(({ data }) => {
         setAvail(data)
-        if (silent && selectedSlots.length > 0 && data?.slots) {
+        if (silent && data?.slots) {
           const unavailableSet = new Set(
             data.slots.filter((s) => !s.available).map((s) => s.start)
           )
-          const taken = selectedSlots.filter((st) => unavailableSet.has(st))
-          if (taken.length > 0) {
-            setSelectedSlots((prev) => prev.filter((st) => !unavailableSet.has(st)))
+          const takenOnActiveCourt = selectedItems.filter(
+            (item) => String(item.court_id) === String(courtId) && unavailableSet.has(item.start)
+          )
+          if (takenOnActiveCourt.length > 0) {
+            setSelectedItems((prev) =>
+              prev.filter(
+                (item) => !(String(item.court_id) === String(courtId) && unavailableSet.has(item.start))
+              )
+            )
             setSlotHint('One of your selected slots was just reserved by another customer.')
           }
         }
@@ -194,9 +239,10 @@ export default function Booking() {
       })
   }
 
-  const copyNumber = async () => {
+  const copyNumber = async (numToCopy) => {
+    if (!numToCopy) return
     try {
-      await navigator.clipboard.writeText(pay.gcash_number)
+      await navigator.clipboard.writeText(numToCopy)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
@@ -213,18 +259,25 @@ export default function Booking() {
   }
 
   const loadPayment = () =>
-    api
-      .get('/settings/payment')
-      .then(({ data }) => {
-        setPay(data)
-        const g = !!(data.gcash_qr || data.gcash_number)
-        setMethod((cur) => {
-          if (cur === 'gcash' && g) return cur
-          if (cur === 'cash' && data.cash_enabled) return cur
-          return g ? 'gcash' : data.cash_enabled ? 'cash' : ''
-        })
-      })
-      .catch(() => {})
+    Promise.all([
+      api.get('/settings/payment').catch(() => ({ data: pay })),
+      api.get('/settings/payment-methods').catch(() => ({ data: [] })),
+    ]).then(([payRes, listRes]) => {
+      const pData = payRes.data || {}
+      const listData = Array.isArray(listRes.data) ? listRes.data : []
+      setPay(pData)
+      setPaymentMethods(listData)
+
+      const availableList =
+        listData.length > 0
+          ? listData.map((pm) => pm.code)
+          : [
+              ...(pData.gcash_qr || pData.gcash_number ? ['gcash'] : []),
+              ...(pData.cash_enabled !== false ? ['cash'] : []),
+            ]
+
+      setMethod((cur) => (availableList.includes(cur) ? cur : availableList[0] || ''))
+    })
 
   useEffect(() => {
     api
@@ -267,7 +320,7 @@ export default function Booking() {
       clearInterval(poll)
       window.removeEventListener('focus', onFocus)
     }
-  }, [step, courtId, date, selectedSlots, done])
+  }, [step, courtId, date, selectedItems, done])
 
   useEffect(() => {
     if (!lockExpiresAt || done) return
@@ -276,7 +329,7 @@ export default function Booking() {
       setSecondsLeft(diff)
       if (diff === 0) {
         clearLock()
-        setSelectedSlots([])
+        setSelectedItems([])
         setStep(1)
         setSlotHint('Your 10-minute slot reservation expired. Please select your time slots again.')
         fetchAvailability(date)
@@ -290,9 +343,14 @@ export default function Booking() {
   useEffect(() => {
     if (!date) return
     clearLock()
-    setSelectedSlots([])
+    setSelectedItems([])
     setSlotHint('')
     resetChoices()
+  }, [date])
+
+  useEffect(() => {
+    if (!date || !courtId) return
+    setSlotHint('')
     fetchAvailability(date)
   }, [courtId, date])
 
@@ -300,16 +358,15 @@ export default function Booking() {
     if (step !== 2) return
     api
       .get('/bookings/rentals', {
-        params: { date, ranges: JSON.stringify(selectedRanges) },
+        params: { date, slots: JSON.stringify(sessions) },
       })
       .then(({ data }) => setRentalItems(data))
       .catch(() => setRentalItems([]))
   }, [step])
 
   const bookingBody = (code) => ({
-    court_id: Number(courtId),
     booking_date: date,
-    ranges: selectedRanges,
+    slots: sessions,
     rentals: rentalsPayload,
     promo_code: code,
     lock_ids: lockIds,
@@ -332,46 +389,50 @@ export default function Booking() {
       })
   }, [step, promoCode])
 
-  const goCourt = (dir) => {
-    if (!showArrows || usable.length === 0) return
-    const next =
-      courtIdx === -1
-        ? dir > 0
-          ? usable[0]
-          : usable[usable.length - 1]
-        : usable[(courtIdx + dir + usable.length) % usable.length]
-    if (String(next.id) !== String(courtId)) {
-      navigate(`/book/${next.id}`, { replace: true })
-    }
-  }
-
-  const onTouchStart = (e) => {
-    if (!showArrows) return
-    touchX.current = e.touches[0].clientX
-  }
-  const onTouchEnd = (e) => {
-    if (!showArrows || touchX.current === null) return
-    const dx = e.changedTouches[0].clientX - touchX.current
-    touchX.current = null
-    if (Math.abs(dx) > 50) goCourt(dx < 0 ? 1 : -1)
-  }
-
   const toggleSlot = (slot) => {
+    if (!court) return
     setSlotHint('')
-    const exists = selectedSlots.includes(slot.start)
+    const cid = Number(court.id)
+    const exists = selectedItems.some((item) => item.court_id === cid && item.start === slot.start)
 
     if (exists) {
-      setSelectedSlots((prev) => prev.filter((s) => s !== slot.start))
+      setSelectedItems((prev) =>
+        prev.filter((item) => !(item.court_id === cid && item.start === slot.start))
+      )
       resetChoices()
       return
     }
 
-    if (selectedSlots.length >= maxH) {
-      setSlotHint(`Maximum of ${maxH} hour${maxH > 1 ? 's' : ''} per booking.`)
+    if (selectedItems.length >= maxH) {
+      setSlotHint(`Maximum of ${maxH} total hour${maxH > 1 ? 's' : ''} per booking.`)
       return
     }
 
-    setSelectedSlots((prev) => [...prev, slot.start].sort((a, b) => toMin(a) - toMin(b)))
+    const rate = Number(slot.rate ?? court.hourly_rate)
+    setSelectedItems((prev) => [
+      ...prev,
+      {
+        court_id: cid,
+        court_name: court.name,
+        start: slot.start,
+        rate,
+        is_peak: !!slot.is_peak,
+      },
+    ])
+    resetChoices()
+  }
+
+  const removeSession = (sessionToRemove) => {
+    setSelectedItems((prev) =>
+      prev.filter(
+        (item) =>
+          !(
+            item.court_id === sessionToRemove.court_id &&
+            toMin(item.start) >= toMin(sessionToRemove.start) &&
+            toMin(item.start) < toMin(sessionToRemove.end)
+          )
+      )
+    )
     resetChoices()
   }
 
@@ -380,9 +441,8 @@ export default function Booking() {
     setLocking(true)
     try {
       const { data } = await api.post('/bookings/lock', {
-        court_id: Number(courtId),
         booking_date: date,
-        ranges: selectedRanges,
+        slots: sessions,
       })
       setLockIds(data.lock_ids || (data.lock_id ? [data.lock_id] : []))
       setLockExpiresAt(Date.now() + (data.expires_in_seconds || 600) * 1000)
@@ -440,12 +500,12 @@ export default function Booking() {
 
   const submit = async () => {
     setSubmitError('')
-    if (!method) {
+    if (!method || !selectedMethodObj) {
       setSubmitError('No payment method is available right now')
       return
     }
-    if (method === 'gcash' && !receipt) {
-      setSubmitError('Please upload your GCash payment screenshot')
+    if (selectedMethodObj.requiresReceipt && !receipt) {
+      setSubmitError(`Please upload your ${selectedMethodObj.label} payment screenshot`)
       return
     }
     if (!policyAccepted) {
@@ -455,15 +515,14 @@ export default function Booking() {
     setSubmitting(true)
 
     const body = new FormData()
-    body.append('court_id', courtId)
     body.append('booking_date', date)
-    body.append('ranges', JSON.stringify(selectedRanges))
+    body.append('slots', JSON.stringify(sessions))
     body.append('payment_method', method)
     body.append('promo_code', promoCode)
     body.append('rentals', JSON.stringify(rentalsPayload))
     body.append('policy_accepted', 'true')
     if (lockIds.length) body.append('lock_ids', JSON.stringify(lockIds))
-    if (method === 'gcash' && receipt) body.append('receipt', receipt)
+    if (selectedMethodObj.requiresReceipt && receipt) body.append('receipt', receipt)
 
     try {
       const { data } = await api.post('/bookings', body)
@@ -495,18 +554,18 @@ export default function Booking() {
   const afterApprovalHrs = rules.reschedule_after_approval_hours ?? 0
   const maxResched = rules.max_reschedules_per_booking ?? 1
 
-  /* ---------- tapos na ---------- */
   if (done) {
-    const firstRange = selectedRanges[0] || { start: '00:00', end: '00:00' }
-    const lastRange = selectedRanges[selectedRanges.length - 1] || firstRange
+    const firstSession = sessions[0] || { court_name: court.name, start: '00:00', end: '00:00' }
+    const lastSession = sessions[sessions.length - 1] || firstSession
+    const wasReceiptRequired = !!selectedMethodObj?.requiresReceipt
     const receiptData = {
       reference_no: done.reference_no,
-      court_name: court.name,
+      court_name: distinctCourtNames.join(', ') || court.name,
       booking_date: date,
-      start_time: firstRange.start,
-      end_time: lastRange.end,
+      start_time: firstSession.start,
+      end_time: lastSession.end,
       payment_method: method,
-      payment_status: method === 'gcash' ? 'pending' : 'unpaid',
+      payment_status: wasReceiptRequired ? 'pending' : 'unpaid',
       status: 'pending',
       rentals: quote?.rentals || [],
       discount_amount: quote?.discount || 0,
@@ -525,10 +584,10 @@ export default function Booking() {
         <p className="text-xl sm:text-2xl font-mono font-bold text-green-300 break-words">
           {done.reference_no}
         </p>
-        <p className="text-xs text-green-200">{rangesSummaryText}</p>
+        <p className="text-xs text-green-200">{sessionsSummaryText}</p>
         <p className="text-sm text-green-100">
           Total: {money(done.total_amount)}. Your booking is pending until an admin{' '}
-          {method === 'gcash' ? 'verifies your payment' : 'confirms it'}.
+          {wasReceiptRequired ? 'verifies your payment' : 'confirms it'}.
         </p>
 
         {(venue?.name || venue?.address) && (
@@ -567,13 +626,9 @@ export default function Booking() {
         ← Back to courts
       </Link>
 
-      {/* Court Card */}
-      <div
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
-        className={`${card} mt-3 mb-5 flex items-center justify-between gap-4`}
-      >
-        <div className="flex flex-1 min-w-0 items-center gap-3.5 sm:gap-4">
+      {/* Active Court Info Card */}
+      <div className={`${card} mt-3 mb-5 space-y-4`}>
+        <div className="flex items-center gap-3.5 sm:gap-4">
           {court.image ? (
             <img
               src={`/uploads/${court.image}`}
@@ -601,37 +656,42 @@ export default function Booking() {
           </div>
         </div>
 
-        {canSwitch && (
-          <div
-            className={`shrink-0 flex items-center gap-1.5 bg-green-950/90 border border-green-500/30 rounded-full p-1 transition-opacity ${
-              !showArrows ? 'opacity-0 pointer-events-none' : 'opacity-100'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => goCourt(-1)}
-              disabled={!showArrows}
-              aria-label="Previous court"
-              className="h-8 w-8 rounded-full hover:bg-green-800 flex items-center justify-center text-green-100 active:scale-95 transition cursor-pointer"
-            >
-              <ChevronLeft size={18} />
-            </button>
-
-            {courtIdx >= 0 && (
-              <span className="hidden sm:inline text-xs font-semibold text-green-200 px-1">
-                {courtIdx + 1}/{usable.length}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => goCourt(1)}
-              disabled={!showArrows}
-              aria-label="Next court"
-              className="h-8 w-8 rounded-full hover:bg-green-800 flex items-center justify-center text-green-100 active:scale-95 transition cursor-pointer"
-            >
-              <ChevronRight size={18} />
-            </button>
+        {step === 1 && usableCourts.length > 1 && (
+          <div className="pt-3 border-t border-green-500/20 space-y-1.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-green-300/80">
+              Switch Court (You can select slots across multiple courts)
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {usableCourts.map((c) => {
+                const isActive = String(c.id) === String(courtId)
+                const countForCourt = selectedItems.filter((item) => item.court_id === Number(c.id)).length
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => navigate(`/book/${c.id}`, { replace: true })}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+                      isActive
+                        ? 'bg-green-500 text-green-950 border-green-400 font-bold shadow-sm'
+                        : 'bg-green-950/90 text-green-100 border-green-500/30 hover:border-green-400'
+                    }`}
+                  >
+                    <span>{c.name}</span>
+                    {countForCourt > 0 && (
+                      <span
+                        className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
+                          isActive
+                            ? 'bg-green-950 text-green-300'
+                            : 'bg-green-500 text-green-950'
+                        }`}
+                      >
+                        {countForCourt} hr
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -671,7 +731,7 @@ export default function Booking() {
               </label>
 
               <div className="text-xs text-green-200 bg-green-950/80 border border-green-500/25 rounded-xl px-3.5 py-2.5">
-                Selected:{' '}
+                Total Selected:{' '}
                 <span className="font-bold text-green-300">
                   {totalHours} / {maxH} hr{maxH > 1 ? 's' : ''}
                 </span>
@@ -694,11 +754,13 @@ export default function Booking() {
               {!availLoading && avail?.open && slots.length > 0 && (
                 <>
                   <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-2">
-                    Tap one or more time slots (can be non-consecutive)
+                    Tap slots on {court.name} (supports non-consecutive hours & multiple courts)
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {slots.map((s) => {
-                      const isSelected = selectedSlots.includes(s.start)
+                      const isSelected = selectedItems.some(
+                        (item) => item.court_id === Number(court.id) && item.start === s.start
+                      )
                       const slotRate = Number(s.rate ?? court.hourly_rate)
                       return (
                         <button
@@ -761,41 +823,55 @@ export default function Booking() {
                       <span className="h-3 w-3 rounded bg-red-500/15 border border-red-500/50" /> Taken
                     </span>
                   </div>
-                  <p className="text-xs text-green-200/80 mt-2">
-                    Tap any available slots (even with breaks in between). Skipped hours remain open for other players. Selecting Next locks your chosen slots for 10 minutes.
-                  </p>
                 </>
               )}
             </div>
 
             {totalHours > 0 && (
-              <div className="mt-5 bg-green-950 border border-green-500/25 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <p className="text-sm font-semibold text-white">{rangesSummaryText}</p>
-                  <p className="text-xs text-green-200">
-                    {totalHours} hour{totalHours > 1 ? 's' : ''} total
-                    {selectedPeakCount > 0 ? ` (${selectedPeakCount} peak hr${selectedPeakCount > 1 ? 's' : ''})` : ''}
-                    {selectedRanges.length > 1 ? ` · ${selectedRanges.length} separate sessions` : ''}
+              <div className="mt-5 bg-green-950 border border-green-500/25 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-green-300">
+                    Selected Schedule ({totalHours} hr{totalHours > 1 ? 's' : ''}
+                    {selectedPeakCount > 0 ? ` · ${selectedPeakCount} peak` : ''})
                   </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-sm text-green-100">
-                    Court fee{' '}
-                    <span className="font-semibold text-green-300">
-                      {money(estimatedCourtFee)}
-                    </span>
-                  </span>
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedSlots([])
+                      setSelectedItems([])
                       setSlotHint('')
                       resetChoices()
                     }}
-                    className="text-sm text-red-300 hover:underline cursor-pointer"
+                    className="text-xs text-red-300 hover:underline cursor-pointer"
                   >
-                    Clear
+                    Clear all
                   </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {sessions.map((sess, idx) => (
+                    <div
+                      key={`${sess.court_id}-${sess.start}-${idx}`}
+                      className="inline-flex items-center gap-2 bg-green-900/90 border border-green-500/35 rounded-lg px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="font-bold text-green-300">{sess.court_name}:</span>
+                      <span className="text-white font-medium">
+                        {fmt12(sess.start)} – {fmt12(sess.end)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeSession(sess)}
+                        aria-label="Remove session"
+                        className="text-red-300 hover:text-red-200 cursor-pointer"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-green-500/20 text-sm">
+                  <span className="text-green-200">Estimated Court Fee</span>
+                  <span className="font-bold text-green-300">{money(estimatedCourtFee)}</span>
                 </div>
               </div>
             )}
@@ -807,7 +883,7 @@ export default function Booking() {
               onClick={handleProceedToRentals}
               className={primaryBtn}
             >
-              {locking ? 'Reserving slot...' : 'Next'}
+              {locking ? 'Reserving slots...' : 'Next'}
             </button>
           </div>
         </section>
@@ -821,7 +897,7 @@ export default function Booking() {
               <div>
                 <h2 className="text-lg font-bold text-green-300">Rentals (optional)</h2>
                 <p className="text-xs text-green-200">
-                  {fmtDate(date)} · {rangesSummaryText}
+                  {fmtDate(date)} · {sessionsSummaryText}
                 </p>
               </div>
 
@@ -895,7 +971,7 @@ export default function Booking() {
             <div>
               <h2 className="text-lg font-bold text-green-300">Summary</h2>
               <p className="text-sm text-green-200">
-                {court.name} · {fmtDate(date)} · {rangesSummaryText}
+                {fmtDate(date)} · {sessionsSummaryText}
               </p>
             </div>
 
@@ -927,25 +1003,21 @@ export default function Booking() {
                 <>
                   {quote.regular_hours > 0 && (
                     <div className="flex justify-between gap-3">
-                      <span>
-                        Court (Regular) · {quote.regular_hours} hr × {money(court.hourly_rate)}
-                      </span>
+                      <span>Court (Regular) · {quote.regular_hours} hr</span>
                       <span>{money(quote.regular_amount)}</span>
                     </div>
                   )}
                   <div className="flex justify-between gap-3 text-amber-200">
                     <span className="inline-flex items-center gap-1.5">
                       <Flame size={13} className="text-amber-300" />
-                      Court (Peak) · {quote.peak_hours} hr × {money(court.peak_hourly_rate)}
+                      Court (Peak) · {quote.peak_hours} hr
                     </span>
                     <span>{money(quote.peak_amount)}</span>
                   </div>
                 </>
               ) : (
                 <div className="flex justify-between gap-3">
-                  <span>
-                    Court · {quote.hours} hr × {money(court.hourly_rate)}
-                  </span>
+                  <span>Court · {quote.hours} hr</span>
                   <span>{money(quote.court_amount)}</span>
                 </div>
               )}
@@ -1006,7 +1078,7 @@ export default function Booking() {
             {promoError && <p className="text-sm text-red-300 mt-1">{promoError}</p>}
           </div>
 
-          {/* payment */}
+          {/* dynamic multi-payment */}
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-green-300 mb-2">
               Payment method
@@ -1017,15 +1089,15 @@ export default function Booking() {
                 No payment method is available right now. Please contact the club.
               </p>
             ) : (
-              <div className={`grid gap-2 ${methods.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {methods.map((m) => (
                   <button
                     key={m.key}
                     type="button"
                     onClick={() => setMethod(m.key)}
-                    className={`rounded-xl py-3 font-semibold border transition-colors cursor-pointer ${
+                    className={`rounded-xl py-3 px-3 font-semibold border transition-colors cursor-pointer ${
                       method === m.key
-                        ? 'bg-green-500 text-green-950 border-green-500'
+                        ? 'bg-green-500 text-green-950 border-green-500 font-bold'
                         : 'bg-green-950 border-green-500/30 hover:border-green-400'
                     }`}
                   >
@@ -1035,14 +1107,14 @@ export default function Booking() {
               </div>
             )}
 
-            {method === 'gcash' && gcashReady && (
+            {selectedMethodObj && selectedMethodObj.requiresReceipt && (
               <div className="mt-4 bg-green-950 border border-green-500/25 rounded-xl p-4 space-y-4">
                 <div className="flex flex-col sm:flex-row gap-5">
-                  {pay.gcash_qr && (
+                  {selectedMethodObj.qrImage && (
                     <div className="shrink-0 self-center sm:self-start">
                       <img
-                        src={`/uploads/${pay.gcash_qr}`}
-                        alt="GCash QR"
+                        src={`/uploads/${selectedMethodObj.qrImage}`}
+                        alt={`${selectedMethodObj.label} QR`}
                         className="max-h-52 w-auto max-w-full rounded-xl bg-white p-2"
                       />
                     </div>
@@ -1050,27 +1122,27 @@ export default function Booking() {
 
                   <div className="flex-1 min-w-0 space-y-3">
                     <div>
-                      <p className="text-xs text-green-300">Amount to send</p>
+                      <p className="text-xs text-green-300">Amount to send ({selectedMethodObj.label})</p>
                       <p className="text-2xl font-bold text-green-300">
                         {quote ? money(quote.total) : '...'}
                       </p>
                     </div>
 
-                    {pay.gcash_name && (
+                    {selectedMethodObj.accountName && (
                       <div>
                         <p className="text-xs text-green-300">Account name</p>
-                        <p className="font-semibold">{pay.gcash_name}</p>
+                        <p className="font-semibold">{selectedMethodObj.accountName}</p>
                       </div>
                     )}
 
-                    {pay.gcash_number && (
+                    {selectedMethodObj.accountNumber && (
                       <div>
-                        <p className="text-xs text-green-300">GCash number</p>
+                        <p className="text-xs text-green-300">{selectedMethodObj.label} number / account</p>
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-semibold">{pay.gcash_number}</p>
+                          <p className="font-semibold">{selectedMethodObj.accountNumber}</p>
                           <button
                             type="button"
-                            onClick={copyNumber}
+                            onClick={() => copyNumber(selectedMethodObj.accountNumber)}
                             className="text-xs rounded-lg border border-green-500/40 px-2.5 py-0.5 text-green-100 hover:bg-green-800 cursor-pointer"
                           >
                             {copied ? 'Copied!' : 'Copy'}
@@ -1080,7 +1152,8 @@ export default function Booking() {
                     )}
 
                     <p className="text-xs text-green-200">
-                      Scan the QR or send to the number, then upload your screenshot below.
+                      {selectedMethodObj.instructions ||
+                        'Scan the QR or send to the account details, then upload your payment screenshot below.'}
                     </p>
                   </div>
                 </div>
@@ -1115,9 +1188,10 @@ export default function Booking() {
               </div>
             )}
 
-            {method === 'cash' && (
+            {selectedMethodObj && !selectedMethodObj.requiresReceipt && (
               <p className="mt-4 text-sm text-green-100 bg-green-950 border border-green-500/25 rounded-xl p-4">
-                Pay at the venue. Your booking stays pending until an admin confirms it.
+                {selectedMethodObj.instructions ||
+                  'Pay at the venue. Your booking stays pending until an admin confirms it.'}
               </p>
             )}
           </div>
@@ -1145,7 +1219,7 @@ export default function Booking() {
                       {afterApprovalHrs > 0
                         ? ` and within ${afterApprovalHrs} hour${afterApprovalHrs !== 1 ? 's' : ''} after booking approval`
                         : ''}
-                      . All rescheduling requests are subject to <strong className="text-white">admin approval and court availability</strong> (same duration & rate). Requests beyond the allowed deadline will not be accepted.
+                      . All rescheduling requests are subject to <strong className="text-white">admin approval and court availability</strong>. Requests beyond the allowed deadline will not be accepted.
                     </>
                   ) : (
                     <>

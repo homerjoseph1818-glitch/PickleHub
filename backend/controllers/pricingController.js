@@ -109,6 +109,21 @@ const validatePromo = ({ name, code, discount_type, discount_value, start_date, 
   return null
 }
 
+export const getActivePromos = async (req, res) => {
+  const [rows] = await pool.query(
+    `SELECT id, name, code, description, discount_type, discount_value,
+            DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+            DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date
+     FROM promos
+     WHERE is_active = 1
+       AND code IS NOT NULL
+       AND start_date <= CURDATE()
+       AND end_date >= CURDATE()
+     ORDER BY end_date ASC, id DESC`
+  )
+  res.json(rows)
+}
+
 export const getPromos = async (req, res) => {
   const [rows] = await pool.query(
     `SELECT id, name, code, description, discount_type, discount_value,

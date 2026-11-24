@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import {
   Clock,
   CalendarOff,
@@ -16,8 +16,13 @@ import {
   Flame,
   Lock,
   Plus,
-  ExternalLink,
   X,
+  Pencil,
+  Package,
+  User,
+  Receipt,
+  CreditCard,
+  Eye,
 } from 'lucide-react'
 import api from '../../services/api'
 import BookingRules from '../../components/BookingRules'
@@ -48,9 +53,13 @@ const endMin = (t) => {
 const toTime = (m) =>
   `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const fmt12 = (t) => {
+  if (!t) return ''
   const h = Number(t.slice(0, 2)) % 24
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
+const money = (n) => `₱${Number(n).toFixed(2)}`
+
+const ROW_H = 74
 
 const inputClass =
   'min-w-0 rounded-xl px-3 py-2 text-sm bg-green-950 text-white border border-green-700 hover:border-green-500 focus:outline-none focus:border-green-400 transition [color-scheme:dark]'
@@ -61,6 +70,15 @@ const formatDate = (s) =>
     month: 'short',
     day: 'numeric',
     year: 'numeric',
+  })
+
+const fmtDateTime = (s) =>
+  new Date(s).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
   })
 
 const shiftDate = (s, delta) => {
@@ -106,6 +124,29 @@ const emptyBlock = {
   reason: '',
 }
 
+const STATUS_PILL = {
+  approved: 'bg-emerald-400 text-green-950',
+  pending: 'bg-yellow-400 text-green-950',
+  completed: 'bg-sky-300 text-green-950',
+}
+
+const PAY_LABEL = { unpaid: 'Unpaid', pending: 'To verify', verified: 'Paid', rejected: 'Rejected' }
+const PAY_BADGE = {
+  unpaid: 'bg-gray-400 text-green-950',
+  pending: 'bg-yellow-400 text-green-950',
+  verified: 'bg-green-500 text-green-950',
+  rejected: 'bg-red-500 text-white',
+}
+
+function DetailRow({ label, children }) {
+  return (
+    <div className="flex justify-between gap-4 text-sm">
+      <span className="text-green-300/85 shrink-0">{label}</span>
+      <span className="text-right font-medium text-white min-w-0 break-words">{children}</span>
+    </div>
+  )
+}
+
 export default function Schedule() {
   const [params, setParams] = useSearchParams()
   const today = new Date().toLocaleDateString('en-CA')
@@ -124,12 +165,29 @@ export default function Schedule() {
 
   // Daily Timetable state
   const [calDate, setCalDate] = useState(today)
+  const [mobileCalCourtId, setMobileCalCourtId] = useState('')
   const [allBookings, setAllBookings] = useState([])
   const [allSchedules, setAllSchedules] = useState({})
   const [calLoading, setCalLoading] = useState(false)
   const [cellFilter, setCellFilter] = useState('all') // 'all' | 'booked' | 'peak' | 'open'
-  const [inspectedBooking, setInspectedBooking] = useState(null)
   const [copiedRef, setCopiedRef] = useState('')
+
+  // Booking Details + Inline Edit Modal (stays in Schedule)
+  const [selectedBooking, setSelectedBooking] = useState(null)
+  const [selectedDetail, setSelectedDetail] = useState(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [isEditingSched, setIsEditingSched] = useState(false)
+  const [editForm, setEditForm] = useState({
+    slot_id: null,
+    court_id: '',
+    booking_date: '',
+    start_time: '',
+    end_time: '',
+    reason: '',
+  })
+  const [editBusy, setEditBusy] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [editMsg, setEditMsg] = useState('')
 
   const [blockForm, setBlockForm] = useState(emptyBlock)
   const [blockError, setBlockError] = useState('')
@@ -166,18 +224,16 @@ export default function Schedule() {
       .get('/courts')
       .then(({ data }) => {
         setCourts(data)
-        setCourtId((cur) =>
-          data.some((c) => String(c.id) === cur) ? cur : String(data[0]?.id ?? '')
-        )
+        const defaultId = data.some((c) => String(c.id) === params.get('court'))
+          ? params.get('court')
+          : String(data[0]?.id ?? '')
+        setCourtId(defaultId)
+        setMobileCalCourtId(defaultId)
         loadTimetableData(data)
       })
       .catch((err) => setError(err.response?.data?.message || 'Failed to load courts'))
       .finally(() => setLoading(false))
   }, [])
-
-  useEffect(() => {
-    setInspectedBooking(null)
-  }, [calDate])
 
   useEffect(() => {
     const activeEl = tabItemRefs.current[courtId]
@@ -215,11 +271,6 @@ export default function Schedule() {
       })
       .catch((err) => setError(err.response?.data?.message || 'Failed to load schedule'))
   }, [courtId])
-
-  const scrollTabs = (dir) => {
-    if (!tabsRef.current) return
-    tabsRef.current.scrollBy({ left: dir * 220, behavior: 'smooth' })
-  }
 
   const refreshBlocked = async () => {
     const { data } = await api.get(`/schedules/${courtId}`)
@@ -304,6 +355,80 @@ export default function Schedule() {
     setTimeout(() => setCopiedRef(''), 1500)
   }
 
+  /* ---------- Open Booking Details Modal (Click Whole Box -> See Details -> Edit Inside) ---------- */
+  const openBookingDetailModal = async (b) => {
+    if (!b) return
+    setSelectedBooking(b)
+    setSelectedDetail(null)
+    setIsEditingSched(false)
+    setEditError('')
+    setEditMsg('')
+    setEditForm({
+      slot_id: b.slot_id || null,
+      court_id: String(b.slot_court_id || b.court_id),
+      booking_date: b.booking_date,
+      start_time: b.slot_start || b.start_time,
+      end_time: b.slot_end || b.end_time,
+      reason: '',
+    })
+    setDetailLoading(true)
+    try {
+      const { data } = await api.get(`/bookings/admin/${b.id}`)
+      setSelectedDetail(data)
+    } catch {
+      /* fallback to timetable summary */
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
+  const closeBookingModal = () => {
+    setSelectedBooking(null)
+    setSelectedDetail(null)
+    setIsEditingSched(false)
+    setEditError('')
+    setEditMsg('')
+  }
+
+  const submitDirectEdit = async (e) => {
+    e.preventDefault()
+    if (!selectedBooking) return
+    setEditBusy(true)
+    setEditError('')
+    setEditMsg('')
+    try {
+      await api.patch(`/bookings/admin/${selectedBooking.id}/schedule`, {
+        slot_id: editForm.slot_id,
+        court_id: Number(editForm.court_id),
+        booking_date: editForm.booking_date,
+        start_time: editForm.start_time,
+        end_time: editForm.end_time,
+        reason: editForm.reason,
+      })
+      const { data: updatedDetail } = await api.get(`/bookings/admin/${selectedBooking.id}`)
+      setSelectedDetail(updatedDetail)
+      setSelectedBooking((prev) =>
+        prev
+          ? {
+              ...prev,
+              court_id: Number(editForm.court_id),
+              slot_court_id: Number(editForm.court_id),
+              booking_date: editForm.booking_date,
+              slot_start: editForm.start_time,
+              slot_end: editForm.end_time,
+            }
+          : prev
+      )
+      setIsEditingSched(false)
+      setEditMsg('Schedule updated successfully!')
+      await loadTimetableData()
+    } catch (err) {
+      setEditError(err.response?.data?.message || 'Failed to update schedule')
+    } finally {
+      setEditBusy(false)
+    }
+  }
+
   const addBlock = async (e) => {
     e.preventDefault()
     setBlockError('')
@@ -334,7 +459,7 @@ export default function Schedule() {
     }
   }
 
-  /* ---------- Daily Timetable Matrix Calculation ---------- */
+  /* ---------- Continuous Multi-Hour Timetable Builder ---------- */
   const calDow = new Date(`${calDate}T00:00:00`).getDay()
   let minOpen = 6 * 60
   let maxClose = 22 * 60
@@ -352,84 +477,198 @@ export default function Schedule() {
     hoursGrid.push({ start: toTime(m), end: toTime(m + 60), startM: m })
   }
 
-  const getCellState = (court, slot) => {
+  const buildCourtTimeline = (court) => {
     const schedData = allSchedules[court.id]
     const dayRule = schedData?.weekly?.find((d) => d.day_of_week === calDow)
 
-    if (court.status !== 'available') {
-      return { type: 'closed', label: court.status === 'maintenance' ? 'Maintenance' : 'Unavailable' }
-    }
-    if (dayRule && !dayRule.is_open) {
-      return { type: 'closed', label: 'Closed' }
-    }
-    if (dayRule) {
-      const oM = toMin(dayRule.opening_time)
-      const cM = endMin(dayRule.closing_time)
-      if (slot.startM < oM || slot.startM + 60 > cM) {
-        return { type: 'closed', label: 'Closed' }
+    const courtSlotEntries = []
+    allBookings.forEach((b) => {
+      if (b.booking_date !== calDate || !['pending', 'approved', 'completed'].includes(b.status)) {
+        return
       }
-    }
+      const bSlots =
+        b.slots && b.slots.length > 0
+          ? b.slots
+          : [{ court_id: b.court_id, court_name: b.court_name, start_time: b.start_time, end_time: b.end_time }]
+      bSlots.forEach((s) => {
+        if (String(s.court_id) === String(court.id)) {
+          courtSlotEntries.push({
+            ...b,
+            slot_id: s.id || null,
+            slot_court_id: s.court_id,
+            slot_court_name: s.court_name || court.name,
+            slot_start: s.start_time,
+            slot_end: s.end_time,
+          })
+        }
+      })
+    })
 
-    const blk = (schedData?.blocked || []).find(
-      (b) =>
-        b.block_date === calDate &&
-        toMin(b.start_time) < slot.startM + 60 &&
-        endMin(b.end_time) > slot.startM
-    )
-    if (blk) {
-      return { type: 'blocked', label: blk.reason || 'Blocked' }
-    }
+    const courtBlocks = (schedData?.blocked || []).filter((b) => b.block_date === calDate)
 
-    const booking = allBookings.find(
-      (b) =>
-        String(b.court_id) === String(court.id) &&
-        b.booking_date === calDate &&
-        ['pending', 'approved', 'completed'].includes(b.status) &&
-        toMin(b.start_time) < slot.startM + 60 &&
-        endMin(b.end_time) > slot.startM
-    )
-    if (booking) {
-      return {
-        type: booking.status === 'pending' ? 'pending' : 'booked',
-        label: booking.customer_name,
-        sub: booking.reference_no,
-        booking,
+    const items = []
+    let idx = 0
+
+    while (idx < hoursGrid.length) {
+      const slot = hoursGrid[idx]
+
+      // 1. Booking slot
+      const booking = courtSlotEntries.find(
+        (b) => toMin(b.slot_start) <= slot.startM && endMin(b.slot_end) > slot.startM
+      )
+      if (booking) {
+        let span = 1
+        while (
+          idx + span < hoursGrid.length &&
+          endMin(booking.slot_end) > hoursGrid[idx + span].startM
+        ) {
+          span += 1
+        }
+        items.push({
+          rowIndex: idx,
+          span,
+          type:
+            booking.status === 'pending'
+              ? 'pending'
+              : booking.status === 'completed'
+              ? 'completed'
+              : 'booked',
+          label: booking.customer_name,
+          timeRange: `${fmt12(booking.slot_start)} – ${fmt12(booking.slot_end)}`,
+          statusLabel: booking.status,
+          sub: booking.reference_no,
+          booking,
+        })
+        idx += span
+        continue
       }
+
+      // 2. Blocked slot
+      const blk = courtBlocks.find(
+        (b) => toMin(b.start_time) <= slot.startM && endMin(b.end_time) > slot.startM
+      )
+      if (blk) {
+        let span = 1
+        while (
+          idx + span < hoursGrid.length &&
+          endMin(blk.end_time) > hoursGrid[idx + span].startM &&
+          !courtSlotEntries.some(
+            (bk) =>
+              toMin(bk.slot_start) <= hoursGrid[idx + span].startM &&
+              endMin(bk.slot_end) > hoursGrid[idx + span].startM
+          )
+        ) {
+          span += 1
+        }
+        items.push({
+          rowIndex: idx,
+          span,
+          type: 'blocked',
+          label: blk.reason || 'Blocked',
+          timeRange: `${fmt12(slot.start)} – ${fmt12(hoursGrid[idx + span - 1].end)}`,
+        })
+        idx += span
+        continue
+      }
+
+      // 3. Closed / maintenance
+      let isClosed = false
+      let closedLabel = 'Closed'
+      if (court.status !== 'available') {
+        isClosed = true
+        closedLabel = court.status === 'maintenance' ? 'Maintenance' : 'Unavailable'
+      } else if (dayRule && !dayRule.is_open) {
+        isClosed = true
+      } else if (dayRule) {
+        const oM = toMin(dayRule.opening_time)
+        const cM = endMin(dayRule.closing_time)
+        if (slot.startM < oM || slot.startM + 60 > cM) {
+          isClosed = true
+        }
+      }
+
+      if (isClosed) {
+        items.push({
+          rowIndex: idx,
+          span: 1,
+          type: 'closed',
+          label: closedLabel,
+          timeRange: `${fmt12(slot.start)} – ${fmt12(slot.end)}`,
+        })
+        idx += 1
+        continue
+      }
+
+      // 4. Open slot (Regular or Peak)
+      const hasPeak = court.peak_hourly_rate !== null && court.peak_hourly_rate !== undefined
+      let isPeak = false
+      if (hasPeak && court.peak_start_time && court.peak_end_time) {
+        const pDays = String(court.peak_days || '0,1,2,3,4,5,6')
+          .split(',')
+          .map((x) => Number(x.trim()))
+        const pStart = toMin(court.peak_start_time)
+        const pEnd = endMin(court.peak_end_time)
+        isPeak = pDays.includes(calDow) && slot.startM >= pStart && slot.startM + 60 <= pEnd
+      }
+
+      items.push({
+        rowIndex: idx,
+        span: 1,
+        type: isPeak ? 'peak' : 'open',
+        label: isPeak
+          ? `₱${Number(court.peak_hourly_rate).toFixed(0)}/hr`
+          : `₱${Number(court.hourly_rate).toFixed(0)}/hr`,
+        timeRange: `${fmt12(slot.start)} – ${fmt12(slot.end)}`,
+        slotStart: slot.start,
+        slotEnd: slot.end,
+      })
+      idx += 1
     }
 
-    const hasPeak = court.peak_hourly_rate !== null && court.peak_hourly_rate !== undefined
-    let isPeak = false
-    if (hasPeak && court.peak_start_time && court.peak_end_time) {
-      const pDays = String(court.peak_days || '0,1,2,3,4,5,6')
-        .split(',')
-        .map((x) => Number(x.trim()))
-      const pStart = toMin(court.peak_start_time)
-      const pEnd = endMin(court.peak_end_time)
-      isPeak = pDays.includes(calDow) && slot.startM >= pStart && slot.startM + 60 <= pEnd
-    }
-
-    return {
-      type: isPeak ? 'peak' : 'open',
-      label: isPeak
-        ? `₱${Number(court.peak_hourly_rate).toFixed(0)}/hr`
-        : `₱${Number(court.hourly_rate).toFixed(0)}/hr`,
-    }
+    return items
   }
 
-  // Compute day stats across all visible cells
-  let bookedCount = 0
-  let peakCount = 0
-  let openCount = 0
-  hoursGrid.forEach((slot) => {
-    courts.forEach((c) => {
-      const st = getCellState(c, slot)
-      if (st.type === 'booked' || st.type === 'pending') bookedCount += 1
-      else if (st.type === 'peak') peakCount += 1
-      else if (st.type === 'open') openCount += 1
+  const courtTimelines = {}
+  let bookedHoursCount = 0
+  let peakHoursCount = 0
+  let openHoursCount = 0
+
+  courts.forEach((c) => {
+    const timeline = buildCourtTimeline(c)
+    courtTimelines[c.id] = timeline
+    timeline.forEach((item) => {
+      if (['booked', 'pending', 'completed'].includes(item.type)) bookedHoursCount += item.span
+      else if (item.type === 'peak') peakHoursCount += item.span
+      else if (item.type === 'open') openHoursCount += item.span
     })
   })
 
+  const desktopCellMap = {}
+  courts.forEach((c) => {
+    desktopCellMap[c.id] = {}
+    ;(courtTimelines[c.id] || []).forEach((item) => {
+      desktopCellMap[c.id][item.rowIndex] = item
+      for (let s = 1; s < item.span; s++) {
+        desktopCellMap[c.id][item.rowIndex + s] = 'covered'
+      }
+    })
+  })
+
+  const mobileActiveCourt =
+    courts.find((c) => String(c.id) === String(mobileCalCourtId)) || courts[0]
+  const mobileTimeline = mobileActiveCourt ? courtTimelines[mobileActiveCourt.id] || [] : []
+
   const groups = groupBlocks(blocked)
+
+  // Modal derived display info
+  const activeModalData = selectedDetail || selectedBooking
+  const canEditActiveModal =
+    activeModalData && ['pending', 'approved'].includes(activeModalData.status)
+  const isOngoingActiveModal =
+    activeModalData &&
+    activeModalData.status === 'approved' &&
+    new Date(`${activeModalData.booking_date}T${selectedBooking?.slot_start || activeModalData.start_time}:00`) <=
+      new Date()
 
   return (
     <div className="w-full space-y-5 pb-12">
@@ -437,7 +676,7 @@ export default function Schedule() {
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-green-950">Schedule Management</h1>
         <p className="text-gray-900 text-sm">
-          Inspect daily court occupancy, configure weekly hours, and block time slots
+          Inspect daily court occupancy, view booking details, adjust schedules, and block time slots
         </p>
       </div>
 
@@ -454,11 +693,11 @@ export default function Schedule() {
 
       {courts.length > 0 && (
         <div className="space-y-5">
-          {/* ================= POLISHED DAILY COURT TIMETABLE ================= */}
+          {/* ================= DAILY COURT TIMETABLE ================= */}
           <section className="bg-green-900 text-white border border-green-800 rounded-2xl shadow-xl overflow-hidden">
-            {/* Top Bar: Title + Date Switcher + Quick Counters */}
-            <div className="p-5 sm:p-6 border-b border-green-800 space-y-4">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            {/* Top Bar */}
+            <div className="p-4 sm:p-6 border-b border-green-800 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-start sm:items-center gap-3">
                   <div className="h-10 w-10 rounded-xl bg-green-950 border border-green-700 text-green-400 flex items-center justify-center shrink-0">
                     <CalendarDays size={19} />
@@ -471,12 +710,12 @@ export default function Schedule() {
                       </span>
                     </div>
                     <p className="text-xs text-green-300/85 mt-0.5">
-                      Click a booked slot to inspect details, or an open slot to quick-fill Block Slot
+                      Click any booking block to view details or edit its court, date, or time
                     </p>
                   </div>
                 </div>
 
-                {/* Date Switcher Controls */}
+                {/* Date Switcher */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -512,14 +751,14 @@ export default function Schedule() {
                 </div>
               </div>
 
-              {/* Filter & Summary Pills */}
+              {/* Filter & Legend */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-green-800/80">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {[
-                    { key: 'all', label: 'All Slots', badge: bookedCount + peakCount + openCount },
-                    { key: 'booked', label: 'Booked / Pending', badge: bookedCount },
-                    { key: 'peak', label: 'Peak Open', badge: peakCount },
-                    { key: 'open', label: 'Regular Open', badge: openCount },
+                    { key: 'all', label: 'All', badge: bookedHoursCount + peakHoursCount + openHoursCount },
+                    { key: 'booked', label: 'Booked', badge: bookedHoursCount },
+                    { key: 'peak', label: 'Peak Open', badge: peakHoursCount },
+                    { key: 'open', label: 'Open', badge: openHoursCount },
                   ].map((f) => {
                     const active = cellFilter === f.key
                     return (
@@ -535,7 +774,7 @@ export default function Schedule() {
                       >
                         <span>{f.label}</span>
                         <span
-                          className={`text-[11px] px-1.5 py-0.2 rounded-full ${
+                          className={`text-[11px] px-1.5 rounded-full ${
                             active ? 'bg-green-950/20 text-green-950 font-bold' : 'bg-green-900 text-green-300'
                           }`}
                         >
@@ -546,13 +785,15 @@ export default function Schedule() {
                   })}
                 </div>
 
-                {/* Color Legend */}
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-green-200/90">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-xs bg-emerald-400" /> Approved
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-xs bg-yellow-400" /> Pending
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-sky-300" /> Completed
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-xs bg-red-400" /> Blocked
@@ -564,198 +805,321 @@ export default function Schedule() {
               </div>
             </div>
 
-            {/* Inspected Booking Bar (when admin clicks a booked/pending slot) */}
-            {inspectedBooking && (
-              <div className="px-5 py-3 bg-emerald-950/90 border-b border-emerald-500/35 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-bold text-emerald-300 uppercase tracking-wider text-[11px]">
-                    Selected Slot
-                  </span>
-                  <span className="font-bold text-white">{inspectedBooking.customer_name}</span>
-                  <span className="text-emerald-200">
-                    {inspectedBooking.court_name} · {fmt12(inspectedBooking.start_time)} –{' '}
-                    {fmt12(inspectedBooking.end_time)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => copyRef(inspectedBooking.reference_no)}
-                    className="inline-flex items-center gap-1 font-mono bg-green-950 border border-emerald-500/40 text-emerald-300 px-2 py-0.5 rounded-md cursor-pointer"
-                  >
-                    {inspectedBooking.reference_no}
-                    {copiedRef === inspectedBooking.reference_no ? <Check size={11} /> : <Copy size={11} />}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Link
-                    to="/admin/bookings"
-                    className="inline-flex items-center gap-1 bg-emerald-500 hover:bg-emerald-400 text-green-950 font-bold px-3 py-1 rounded-lg transition"
-                  >
-                    Manage in Bookings <ExternalLink size={12} />
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => setInspectedBooking(null)}
-                    aria-label="Dismiss slot info"
-                    className="p-1 text-emerald-300 hover:text-white cursor-pointer"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
+            {calLoading ? (
+              <div className="p-8 flex items-center justify-center gap-2 text-xs text-green-300">
+                <Loader2 size={15} className="animate-spin" />
+                <span>Loading daily court timetable...</span>
               </div>
-            )}
-
-            {/* Timetable Grid with Sticky Left Time Axis */}
-            <div className="overflow-auto max-h-[420px]">
-              {calLoading ? (
-                <div className="p-8 flex items-center justify-center gap-2 text-xs text-green-300">
-                  <Loader2 size={15} className="animate-spin" />
-                  <span>Loading daily court timetable...</span>
-                </div>
-              ) : (
-                <table className="w-full min-w-[720px] text-left text-xs border-collapse">
-                  <thead className="sticky top-0 z-20 bg-green-950 text-green-300 uppercase tracking-wider border-b border-green-800">
-                    <tr>
-                      <th className="sticky left-0 z-30 bg-green-950 px-4 py-3 w-36 border-r border-green-800">
-                        Time Slot
-                      </th>
-                      {courts.map((c) => (
-                        <th
+            ) : (
+              <>
+                {/* ================= MOBILE VIEW (< lg) ================= */}
+                <div className="lg:hidden p-4 space-y-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {courts.map((c) => {
+                      const active = String(c.id) === String(mobileActiveCourt?.id)
+                      return (
+                        <button
                           key={c.id}
-                          className="px-3 py-3 border-r border-green-800/80 last:border-r-0 min-w-[145px]"
+                          type="button"
+                          onClick={() => setMobileCalCourtId(String(c.id))}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            active
+                              ? 'bg-green-500 text-green-950 border-green-400'
+                              : 'bg-green-950/80 text-green-200 border-green-800'
+                          }`}
                         >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="truncate text-white font-bold">{c.name}</span>
-                            {c.peak_hourly_rate != null && (
-                              <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-300 bg-amber-400/15 border border-amber-400/30 px-1.5 py-0.5 rounded-full">
-                                <Flame size={9} /> Peak
-                              </span>
-                            )}
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-green-800/60">
-                    {hoursGrid.map((slot) => (
-                      <tr key={slot.start} className="group hover:bg-green-800/15">
-                        <td className="sticky left-0 z-10 bg-green-950/95 group-hover:bg-green-950 px-4 py-2 font-mono text-[11px] font-semibold text-green-200 whitespace-nowrap border-r border-green-800">
-                          {fmt12(slot.start)} – {fmt12(slot.end)}
-                        </td>
-                        {courts.map((c) => {
-                          const cell = getCellState(c, slot)
-                          const dimmed =
-                            cellFilter !== 'all' &&
-                            !(
-                              (cellFilter === 'booked' &&
-                                (cell.type === 'booked' || cell.type === 'pending')) ||
-                              cell.type === cellFilter
-                            )
+                          {c.name}
+                        </button>
+                      )
+                    })}
+                  </div>
 
-                          const isOpenClick = cell.type === 'open' || cell.type === 'peak'
-                          const isBookingClick = cell.type === 'booked' || cell.type === 'pending'
+                  <div className="space-y-2">
+                    {mobileTimeline
+                      .filter((item) => {
+                        if (cellFilter === 'all') return true
+                        if (cellFilter === 'booked') {
+                          return ['booked', 'pending', 'completed'].includes(item.type)
+                        }
+                        return item.type === cellFilter
+                      })
+                      .map((item) => {
+                        const isBooking = ['booked', 'pending', 'completed'].includes(item.type)
+                        const isOpenClick = item.type === 'open' || item.type === 'peak'
 
+                        if (isBooking) {
+                          const isPending = item.type === 'pending'
+                          const isCompleted = item.type === 'completed'
                           return (
-                            <td
-                              key={c.id}
-                              onClick={() => {
-                                if (isBookingClick && cell.booking) {
-                                  setInspectedBooking(cell.booking)
-                                } else if (isOpenClick) {
-                                  quickFillBlock(c.id, slot.start, slot.end)
-                                }
-                              }}
-                              title={
-                                isBookingClick
-                                  ? `${cell.label} (${cell.sub}) — Click to inspect`
-                                  : isOpenClick
-                                  ? `${cell.label} — Click to block slot`
-                                  : cell.label
-                              }
-                              className={`p-1.5 border-r border-green-800/50 last:border-r-0 transition-opacity ${
-                                dimmed ? 'opacity-25' : 'opacity-100'
-                              } ${isOpenClick || isBookingClick ? 'cursor-pointer' : ''}`}
+                            <div
+                              key={`${item.rowIndex}-${item.sub}`}
+                              onClick={() => openBookingDetailModal(item.booking)}
+                              className={`rounded-xl p-3 border-2 transition cursor-pointer active:scale-[0.99] ${
+                                isPending
+                                  ? 'bg-yellow-400/15 border-yellow-400/60 text-yellow-100'
+                                  : isCompleted
+                                  ? 'bg-sky-400/15 border-sky-400/50 text-sky-100'
+                                  : 'bg-emerald-500/20 border-emerald-400/60 text-emerald-100'
+                              }`}
                             >
-                              {cell.type === 'booked' && (
-                                <div className="h-11 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 px-2.5 py-1 flex flex-col justify-center transition">
-                                  <p className="font-bold text-emerald-100 truncate leading-tight">
-                                    {cell.label}
-                                  </p>
-                                  <p className="text-[10px] font-mono text-emerald-300/90 truncate">
-                                    {cell.sub}
-                                  </p>
-                                </div>
-                              )}
-
-                              {cell.type === 'pending' && (
-                                <div className="h-11 rounded-lg bg-yellow-400/20 hover:bg-yellow-400/30 border border-yellow-400/55 px-2.5 py-1 flex flex-col justify-center transition">
-                                  <p className="font-bold text-yellow-100 truncate leading-tight">
-                                    {cell.label}
-                                  </p>
-                                  <p className="text-[10px] font-semibold text-yellow-300 truncate">
-                                    Pending · {cell.sub}
-                                  </p>
-                                </div>
-                              )}
-
-                              {cell.type === 'blocked' && (
-                                <div className="h-11 rounded-lg bg-red-500/15 border border-red-400/45 px-2.5 py-1 flex items-center gap-1.5 text-red-200">
-                                  <Lock size={12} className="shrink-0 text-red-300" />
-                                  <span className="truncate font-medium">{cell.label}</span>
-                                </div>
-                              )}
-
-                              {cell.type === 'peak' && (
-                                <div className="h-11 rounded-lg bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/35 px-2.5 py-1 flex items-center justify-between gap-1 text-amber-200 transition">
-                                  <span className="inline-flex items-center gap-1 truncate font-semibold">
-                                    <Flame size={11} className="shrink-0 text-amber-300" />
-                                    {cell.label}
-                                  </span>
-                                  <Plus size={12} className="shrink-0 opacity-60" />
-                                </div>
-                              )}
-
-                              {cell.type === 'open' && (
-                                <div className="h-11 rounded-lg bg-green-950/55 hover:bg-green-950 border border-green-800/80 hover:border-green-500/60 px-2.5 py-1 flex items-center justify-between gap-1 text-green-300/85 transition">
-                                  <span className="truncate font-medium">{cell.label}</span>
-                                  <Plus size={12} className="shrink-0 opacity-50" />
-                                </div>
-                              )}
-
-                              {cell.type === 'closed' && (
-                                <div className="h-11 rounded-lg bg-black/20 px-2.5 py-1 flex items-center text-green-300/35 italic">
-                                  {cell.label}
-                                </div>
-                              )}
-                            </td>
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-bold text-sm text-white truncate">{item.label}</p>
+                                <span
+                                  className={`shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                    STATUS_PILL[item.statusLabel] || 'bg-green-400 text-green-950'
+                                  }`}
+                                >
+                                  {item.statusLabel}
+                                </span>
+                              </div>
+                              <p className="text-xs font-semibold opacity-90 mt-1">
+                                {item.timeRange} ({item.span} hr{item.span > 1 ? 's' : ''})
+                              </p>
+                              <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px]">
+                                <span className="font-mono opacity-85">{item.sub}</span>
+                                <span className="inline-flex items-center gap-1 font-bold text-white">
+                                  <Eye size={11} /> Details
+                                </span>
+                              </div>
+                            </div>
                           )
-                        })}
+                        }
+
+                        if (item.type === 'blocked') {
+                          return (
+                            <div
+                              key={`blk-${item.rowIndex}`}
+                              className="rounded-xl bg-red-500/15 border border-red-400/45 p-3 flex items-center justify-between gap-2 text-xs text-red-200"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Lock size={14} className="shrink-0 text-red-300" />
+                                <div className="min-w-0">
+                                  <p className="font-bold truncate">{item.label}</p>
+                                  <p className="text-[11px] opacity-80">{item.timeRange}</p>
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-red-500/30">
+                                Blocked
+                              </span>
+                            </div>
+                          )
+                        }
+
+                        return (
+                          <div
+                            key={`slot-${item.rowIndex}`}
+                            onClick={() =>
+                              isOpenClick &&
+                              quickFillBlock(mobileActiveCourt.id, item.slotStart, item.slotEnd)
+                            }
+                            className={`rounded-xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-xs ${
+                              item.type === 'peak'
+                                ? 'bg-amber-400/10 border-amber-400/35 text-amber-200 cursor-pointer'
+                                : item.type === 'open'
+                                ? 'bg-green-950/60 border-green-800 text-green-200 cursor-pointer'
+                                : 'bg-black/20 border-green-900/50 text-green-300/40 italic'
+                            }`}
+                          >
+                            <span className="font-mono font-semibold">{item.timeRange}</span>
+                            <span className="inline-flex items-center gap-1 font-semibold">
+                              {item.type === 'peak' && <Flame size={12} className="text-amber-300" />}
+                              {item.label}
+                            </span>
+                          </div>
+                        )
+                      })}
+                  </div>
+                </div>
+
+                {/* ================= DESKTOP VIEW (lg:) ================= */}
+                <div className="hidden lg:block overflow-auto max-h-[540px]">
+                  <table className="w-full text-left text-xs border-collapse table-fixed">
+                    <thead className="sticky top-0 z-20 bg-green-950 text-green-300 uppercase tracking-wider border-b border-green-800">
+                      <tr>
+                        <th className="sticky left-0 z-30 bg-green-950 px-4 py-3 w-36 border-r border-green-800">
+                          Time
+                        </th>
+                        {courts.map((c) => (
+                          <th
+                            key={c.id}
+                            className="px-3 py-3 border-r border-green-800/80 last:border-r-0"
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="truncate text-white font-bold">{c.name}</span>
+                              {c.peak_hourly_rate != null && (
+                                <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-300 bg-amber-400/15 border border-amber-400/30 px-1.5 py-0.5 rounded-full">
+                                  <Flame size={9} /> Peak
+                                </span>
+                              )}
+                            </div>
+                          </th>
+                        ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                    </thead>
+                    <tbody className="divide-y divide-green-800/60">
+                      {hoursGrid.map((slot, rowIdx) => (
+                        <tr key={slot.start} style={{ height: `${ROW_H}px` }}>
+                          <td className="sticky left-0 z-10 bg-green-950 px-4 py-2 font-mono text-[11px] font-semibold text-green-200 whitespace-nowrap border-r border-green-800 align-top">
+                            {fmt12(slot.start)}
+                            <span className="block text-[10px] text-green-400/70">
+                              to {fmt12(slot.end)}
+                            </span>
+                          </td>
+
+                          {courts.map((c) => {
+                            const cell = desktopCellMap[c.id]?.[rowIdx]
+                            if (cell === 'covered' || !cell) return null
+
+                            const dimmed =
+                              cellFilter !== 'all' &&
+                              !(
+                                (cellFilter === 'booked' &&
+                                  ['booked', 'pending', 'completed'].includes(cell.type)) ||
+                                cell.type === cellFilter
+                              )
+
+                            const isBooking = ['booked', 'pending', 'completed'].includes(cell.type)
+                            const isOpenClick = cell.type === 'open' || cell.type === 'peak'
+                            const blockHeightPx = cell.span * ROW_H - 10
+
+                            return (
+                              <td
+                                key={c.id}
+                                rowSpan={cell.span}
+                                onClick={() => {
+                                  if (isBooking) openBookingDetailModal(cell.booking)
+                                  else if (isOpenClick)
+                                    quickFillBlock(c.id, cell.slotStart, cell.slotEnd)
+                                }}
+                                title={
+                                  isBooking
+                                    ? `${cell.label} (${cell.timeRange}) — Click to see booking details`
+                                    : isOpenClick
+                                    ? `${cell.label} — Click to quick-block`
+                                    : cell.label
+                                }
+                                className={`p-1 border-r border-green-800/50 last:border-r-0 align-top transition-opacity ${
+                                  dimmed ? 'opacity-25' : 'opacity-100'
+                                } ${isBooking || isOpenClick ? 'cursor-pointer' : ''}`}
+                              >
+                                {isBooking && (
+                                  <div
+                                    style={{ height: `${blockHeightPx}px` }}
+                                    className={`w-full overflow-hidden rounded-xl border-2 flex flex-col justify-between transition ${
+                                      cell.span === 1 ? 'px-2.5 py-1.5' : 'p-3'
+                                    } ${
+                                      cell.type === 'pending'
+                                        ? 'bg-yellow-400/20 hover:bg-yellow-400/30 border-yellow-400/65 text-yellow-100'
+                                        : cell.type === 'completed'
+                                        ? 'bg-sky-400/15 hover:bg-sky-400/25 border-sky-400/50 text-sky-100'
+                                        : 'bg-emerald-500/25 hover:bg-emerald-500/35 border-emerald-400/65 text-emerald-100'
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <p className="font-bold text-xs sm:text-sm text-white truncate">
+                                          {cell.label}
+                                        </p>
+                                        <span
+                                          className={`shrink-0 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${
+                                            STATUS_PILL[cell.statusLabel] || 'bg-emerald-400 text-green-950'
+                                          }`}
+                                        >
+                                          {cell.statusLabel}
+                                        </span>
+                                      </div>
+                                      {cell.span > 1 && (
+                                        <p className="text-xs font-semibold opacity-95 mt-1">
+                                          {cell.timeRange} ({cell.span} hrs)
+                                        </p>
+                                      )}
+                                    </div>
+
+                                    <div
+                                      className={`flex items-center justify-between gap-1 text-[10px] ${
+                                        cell.span > 1 ? 'pt-2 border-t border-white/15' : ''
+                                      }`}
+                                    >
+                                      <span className="font-mono opacity-85 truncate">{cell.sub}</span>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        {Number(cell.booking?.borrowed_qty) > 0 && (
+                                          <span className="inline-flex items-center gap-0.5 bg-amber-400/25 text-amber-200 px-1.5 py-0.5 rounded font-semibold">
+                                            <Package size={9} /> {cell.booking.borrowed_qty}
+                                          </span>
+                                        )}
+                                        <span className="inline-flex items-center gap-0.5 font-bold text-white bg-black/25 px-1.5 py-0.5 rounded">
+                                          <Eye size={9} /> View
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {cell.type === 'blocked' && (
+                                  <div
+                                    style={{ height: `${blockHeightPx}px` }}
+                                    className="w-full overflow-hidden rounded-xl bg-red-500/15 border border-red-400/45 p-2.5 flex flex-col justify-between text-red-200"
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <Lock size={12} className="shrink-0 text-red-300" />
+                                      <span className="font-bold truncate">{cell.label}</span>
+                                    </div>
+                                    {cell.span > 1 && (
+                                      <span className="text-[11px] opacity-80">{cell.timeRange}</span>
+                                    )}
+                                  </div>
+                                )}
+
+                                {cell.type === 'peak' && (
+                                  <div
+                                    style={{ height: `${blockHeightPx}px` }}
+                                    className="w-full rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/35 px-2.5 py-1.5 flex items-center justify-between gap-1 text-amber-200 transition"
+                                  >
+                                    <span className="inline-flex items-center gap-1 truncate font-semibold">
+                                      <Flame size={11} className="shrink-0 text-amber-300" />
+                                      {cell.label}
+                                    </span>
+                                    <Plus size={12} className="shrink-0 opacity-60" />
+                                  </div>
+                                )}
+
+                                {cell.type === 'open' && (
+                                  <div
+                                    style={{ height: `${blockHeightPx}px` }}
+                                    className="w-full rounded-xl bg-green-950/55 hover:bg-green-950 border border-green-800/80 hover:border-green-500/60 px-2.5 py-1.5 flex items-center justify-between gap-1 text-green-300/85 transition"
+                                  >
+                                    <span className="truncate font-medium">{cell.label}</span>
+                                    <Plus size={12} className="shrink-0 opacity-50" />
+                                  </div>
+                                )}
+
+                                {cell.type === 'closed' && (
+                                  <div
+                                    style={{ height: `${blockHeightPx}px` }}
+                                    className="w-full rounded-xl bg-black/20 px-2.5 py-1.5 flex items-center text-green-300/35 italic"
+                                  >
+                                    {cell.label}
+                                  </div>
+                                )}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </section>
 
-          {/* Scrollable Segmented Court Tabs Bar */}
-          <div className="flex items-center gap-1.5 sm:gap-2 bg-white/90 border border-green-300 rounded-2xl p-2 shadow-2xs">
-            {courts.length > 1 && (
-              <button
-                type="button"
-                onClick={() => scrollTabs(-1)}
-                aria-label="Scroll courts left"
-                className="h-9 w-9 shrink-0 rounded-xl bg-green-950/5 border border-green-300 text-green-950 flex items-center justify-center active:scale-95 cursor-pointer"
-              >
-                <ChevronLeft size={18} />
-              </button>
-            )}
-
+          {/* Clickable Court Tabs Bar (No Swipe Left/Right) */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-white/90 border border-green-300 rounded-2xl p-2 shadow-2xs">
             <div
               ref={tabsRef}
               role="tablist"
               aria-label="Select court"
-              className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5"
             >
               {courts.map((c) => {
                 const active = String(c.id) === String(courtId)
@@ -769,7 +1133,7 @@ export default function Schedule() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setCourtId(String(c.id))}
-                    className={`shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                    className={`whitespace-nowrap inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
                       active
                         ? 'bg-green-900 text-white shadow-sm'
                         : 'text-green-950/75 hover:text-green-950 hover:bg-green-900/10'
@@ -785,17 +1149,6 @@ export default function Schedule() {
                 )
               })}
             </div>
-
-            {courts.length > 1 && (
-              <button
-                type="button"
-                onClick={() => scrollTabs(1)}
-                aria-label="Scroll courts right"
-                className="h-9 w-9 shrink-0 rounded-xl bg-green-950/5 border border-green-300 text-green-950 flex items-center justify-center active:scale-95 cursor-pointer"
-              >
-                <ChevronRight size={18} />
-              </button>
-            )}
 
             <div className="hidden md:flex items-center gap-1.5 text-xs text-green-900/80 pl-2 pr-2.5 border-l border-green-200 shrink-0">
               <Layers size={14} className="text-green-700" />
@@ -1118,6 +1471,304 @@ export default function Schedule() {
                 </div>
               </div>
             </section>
+          </div>
+        </div>
+      )}
+
+      {/* ================= BOOKING DETAILS + INLINE SCHEDULE EDIT MODAL (STAYS ON SCHEDULE) ================= */}
+      {selectedBooking && (
+        <div
+          onClick={closeBookingModal}
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-green-950 border border-green-800 text-white rounded-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            {/* STICKY TOP HEADER */}
+            <div className="shrink-0 bg-green-950/95 backdrop-blur-md border-b border-green-800 px-5 sm:px-6 py-4 flex items-center justify-between gap-3 z-20">
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="font-mono text-lg font-bold text-green-400">
+                    {selectedBooking.reference_no}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => copyRef(selectedBooking.reference_no)}
+                    title="Copy reference"
+                    className="text-green-400/80 hover:text-white cursor-pointer"
+                  >
+                    {copiedRef === selectedBooking.reference_no ? (
+                      <Check size={14} />
+                    ) : (
+                      <Copy size={14} />
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-green-300">
+                  {selectedBooking.created_at
+                    ? `Booked ${fmtDateTime(selectedBooking.created_at)}`
+                    : formatDate(selectedBooking.booking_date)}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span
+                  className={`text-xs px-3 py-1 rounded-full font-bold capitalize ${
+                    STATUS_PILL[selectedBooking.status] || 'bg-green-400 text-green-950'
+                  }`}
+                >
+                  {isOngoingActiveModal ? 'Ongoing' : selectedBooking.status}
+                </span>
+                <button
+                  type="button"
+                  onClick={closeBookingModal}
+                  aria-label="Close modal"
+                  className="p-2 rounded-xl bg-green-900/80 border border-green-700/80 text-green-200 hover:bg-red-500/20 hover:border-red-400/60 hover:text-white transition cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {/* SCROLLABLE CONTENT BODY */}
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+              {editMsg && (
+                <div className="flex items-center gap-2 bg-green-500/20 text-green-200 border border-green-400/40 text-xs p-3 rounded-xl">
+                  <CheckCircle2 size={15} className="shrink-0 text-green-400" />
+                  <span>{editMsg}</span>
+                </div>
+              )}
+
+              {editError && (
+                <div className="flex items-center gap-2 bg-red-500/20 text-red-200 border border-red-400/40 text-xs p-3 rounded-xl">
+                  <AlertCircle size={15} className="shrink-0 text-red-400" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              {/* Customer Details */}
+              <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2">
+                <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                  <User size={13} />
+                  Customer
+                </h3>
+                <DetailRow label="Name">
+                  {selectedDetail?.customer_name || selectedBooking.customer_name}
+                </DetailRow>
+                <DetailRow label="Email">
+                  {selectedDetail?.customer_email || selectedBooking.customer_email || '-'}
+                </DetailRow>
+                {selectedDetail?.customer_contact && (
+                  <DetailRow label="Contact">{selectedDetail.customer_contact}</DetailRow>
+                )}
+              </section>
+
+              {/* Schedule Details + Edit Button Inside Details */}
+              <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                    <CalendarDays size={13} />
+                    Court & Schedule
+                  </h3>
+
+                  {canEditActiveModal && !isEditingSched && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditingSched(true)
+                        setEditError('')
+                        setEditMsg('')
+                      }}
+                      className="inline-flex items-center gap-1.5 bg-green-500 hover:bg-green-400 text-green-950 font-bold text-xs px-3 py-1.5 rounded-lg transition cursor-pointer"
+                    >
+                      <Pencil size={12} />
+                      Edit Schedule
+                    </button>
+                  )}
+                </div>
+
+                {!isEditingSched ? (
+                  <div className="space-y-2">
+                    <DetailRow label="Date">
+                      {formatDate(selectedDetail?.booking_date || selectedBooking.booking_date)}
+                    </DetailRow>
+                    {selectedDetail?.slots?.length > 0 ? (
+                      <DetailRow label="Slot(s)">
+                        {selectedDetail.slots
+                          .map(
+                            (s) =>
+                              `${s.court_name}: ${fmt12(s.start_time)} – ${fmt12(s.end_time)}`
+                          )
+                          .join(' · ')}
+                      </DetailRow>
+                    ) : (
+                      <>
+                        <DetailRow label="Court">
+                          {selectedBooking.slot_court_name || selectedBooking.court_name}
+                        </DetailRow>
+                        <DetailRow label="Time">
+                          {fmt12(selectedBooking.slot_start || selectedBooking.start_time)} –{' '}
+                          {fmt12(selectedBooking.slot_end || selectedBooking.end_time)}
+                        </DetailRow>
+                      </>
+                    )}
+                    {!canEditActiveModal && (
+                      <p className="text-[11px] text-sky-300/85 pt-1">
+                        Completed bookings can no longer have their schedule modified.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <form onSubmit={submitDirectEdit} className="space-y-3 pt-1 border-t border-green-800">
+                    <p className="text-xs text-amber-200">
+                      Adjust court, date, or time (allowed for pending, approved, and ongoing sessions):
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block text-xs text-green-200">
+                        Court
+                        <select
+                          value={editForm.court_id}
+                          onChange={(e) => setEditForm({ ...editForm, court_id: e.target.value })}
+                          className="mt-1 w-full rounded-xl p-2 text-sm bg-green-950 text-white border border-green-700"
+                        >
+                          {courts.map((c) => (
+                            <option key={c.id} value={String(c.id)}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="block text-xs text-green-200">
+                        Date
+                        <input
+                          type="date"
+                          required
+                          value={editForm.booking_date}
+                          onChange={(e) => setEditForm({ ...editForm, booking_date: e.target.value })}
+                          className="mt-1 w-full rounded-xl p-2 text-sm bg-green-950 text-white border border-green-700 [color-scheme:dark]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="block text-xs text-green-200">
+                        Start Time
+                        <input
+                          type="time"
+                          required
+                          value={editForm.start_time}
+                          onChange={(e) => setEditForm({ ...editForm, start_time: e.target.value })}
+                          className="mt-1 w-full rounded-xl p-2 text-sm bg-green-950 text-white border border-green-700 [color-scheme:dark]"
+                        />
+                      </label>
+
+                      <label className="block text-xs text-green-200">
+                        End Time
+                        <input
+                          type="time"
+                          required
+                          value={editForm.end_time}
+                          onChange={(e) => setEditForm({ ...editForm, end_time: e.target.value })}
+                          className="mt-1 w-full rounded-xl p-2 text-sm bg-green-950 text-white border border-green-700 [color-scheme:dark]"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block text-xs text-green-200">
+                      Reason for adjustment (logged & emailed to customer){' '}
+                      <span className="text-red-300">*</span>
+                      <textarea
+                        rows="2"
+                        required
+                        value={editForm.reason}
+                        onChange={(e) => setEditForm({ ...editForm, reason: e.target.value })}
+                        placeholder="e.g. Court maintenance — moved to adjacent court"
+                        className="mt-1 w-full rounded-xl p-2 text-sm bg-green-950 text-white placeholder-green-300/60 border border-green-700 focus:outline-none focus:border-green-400"
+                      />
+                    </label>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingSched(false)
+                          setEditError('')
+                        }}
+                        className="flex-1 border border-green-700 text-green-100 hover:bg-green-950 rounded-xl py-2 text-xs font-semibold cursor-pointer"
+                      >
+                        Cancel Edit
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={editBusy}
+                        className="flex-1 bg-green-500 hover:bg-green-400 text-green-950 font-bold rounded-xl py-2 text-xs disabled:opacity-50 cursor-pointer"
+                      >
+                        {editBusy ? 'Saving...' : 'Save Schedule Change'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
+
+              {/* Rentals & Payment Summary */}
+              {detailLoading ? (
+                <p className="text-xs text-green-300 text-center py-2">Loading full details...</p>
+              ) : (
+                <>
+                  {selectedDetail?.rentals?.length > 0 && (
+                    <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2">
+                      <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                        <Package size={13} />
+                        Equipment Rentals
+                      </h3>
+                      {selectedDetail.rentals.map((r) => (
+                        <DetailRow key={r.id} label={`${r.item_name} × ${r.quantity}`}>
+                          <span className="capitalize">{r.borrow_status.replace('_', ' ')}</span>
+                        </DetailRow>
+                      ))}
+                    </section>
+                  )}
+
+                  <section className="bg-green-900/60 border border-green-800/80 rounded-xl p-4 space-y-2">
+                    <h3 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-green-400">
+                      <CreditCard size={13} />
+                      Payment Summary
+                    </h3>
+                    <DetailRow label="Method">
+                      <span className="uppercase">{selectedBooking.payment_method}</span>
+                    </DetailRow>
+                    <DetailRow label="Payment Status">
+                      <span
+                        className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
+                          PAY_BADGE[selectedBooking.payment_status]
+                        }`}
+                      >
+                        {PAY_LABEL[selectedBooking.payment_status]}
+                      </span>
+                    </DetailRow>
+                    <DetailRow label="Total Amount">
+                      <span className="text-green-300 font-bold">
+                        {money(selectedBooking.total_amount)}
+                      </span>
+                    </DetailRow>
+                  </section>
+                </>
+              )}
+            </div>
+
+            {/* STICKY BOTTOM CLOSE FOOTER */}
+            <div className="shrink-0 bg-green-950/95 backdrop-blur-md border-t border-green-800 px-5 sm:px-6 py-3.5 z-20">
+              <button
+                type="button"
+                onClick={closeBookingModal}
+                className="w-full border border-green-700 bg-green-900/60 text-green-100 hover:bg-green-900 hover:text-white font-semibold rounded-xl py-2.5 transition cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

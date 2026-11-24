@@ -19,9 +19,13 @@ import CourtBooking from './pages/CourtBooking'
 import Booking from './pages/Booking'
 import MyBookings from './pages/MyBookings'
 import Profile from './pages/Profile'
+import Terms from './pages/Terms'
 import Reports from './pages/admin/Reports'
 import VenueLocation from './pages/admin/VenueLocation'
 import ForgotPassword from './pages/ForgotPassword'
+import BookingPass from './pages/BookingPass'
+
+
 
 function RootRedirect() {
   const { user } = useAuth()
@@ -37,6 +41,7 @@ function App() {
       <Route path="/register" element={<Register />} />
       <Route path="/register-admin" element={<Register admin />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/pass/:referenceNo" element={<BookingPass />} />
 
       {/* admin */}
       <Route
@@ -72,21 +77,17 @@ function App() {
             </ProtectedRoute>
           }
         />
-
         <Route
-        path="location"
-        element={
-          <ProtectedRoute defaultAdminOnly>
-            <VenueLocation />
-          </ProtectedRoute>
-        }
-      />
-
+          path="location"
+          element={
+            <ProtectedRoute defaultAdminOnly>
+              <VenueLocation />
+            </ProtectedRoute>
+          }
+        />
       </Route>
 
-      
-
-      {/* customer */}
+      {/* customer (with sidebar + #B8C49A background) */}
       <Route
         element={
           <ProtectedRoute role="customer">
@@ -100,6 +101,7 @@ function App() {
         <Route path="/reservations" element={<MyBookings key="active" mode="active" />} />
         <Route path="/history" element={<MyBookings key="history" mode="history" />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/terms" element={<Terms />} />
       </Route>
     </Routes>
   )

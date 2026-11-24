@@ -13,6 +13,14 @@ const cond = (a) => ({
 const B = cond('b')
 const HOURS = 'TIME_TO_SEC(TIMEDIFF(b.end_time, b.start_time)) / 3600'
 
+const formatPaymentLabel = (code, dbLabel) => {
+  if (dbLabel && String(dbLabel).trim()) return String(dbLabel).trim()
+  const clean = String(code || '').trim().toLowerCase()
+  if (clean === 'gcash') return 'GCash'
+  if (!clean) return 'Unknown'
+  return clean.charAt(0).toUpperCase() + clean.slice(1)
+}
+
 const parseRange = (req) => {
   const now = new Date()
   let { from, to } = req.query
@@ -140,26 +148,56 @@ export const getReport = async (req, res) => {
   }))
 
   /* ---- payment method ---- */
+  const [pmRows] = await pool.query(
+    `SELECT LOWER(TRIM(code)) AS code, label
+     FROM payment_methods
+     ORDER BY sort_order ASC, id ASC`
+  )
+
+  const payments = {}
+  pmRows.forEach((pm) => {
+    const code = String(pm.code || '').trim().toLowerCase()
+    if (!code) return
+    payments[code] = {
+      label: formatPaymentLabel(code, pm.label),
+      bookings: 0,
+      revenue: 0,
+      uncollected: 0,
+    }
+  })
+
+  if (!payments.gcash) {
+    payments.gcash = { label: 'GCash', bookings: 0, revenue: 0, uncollected: 0 }
+  }
+  if (!payments.cash) {
+    payments.cash = { label: 'Cash', bookings: 0, revenue: 0, uncollected: 0 }
+  }
+
   const [payRows] = await pool.query(
-    `SELECT b.payment_method AS method,
+    `SELECT LOWER(TRIM(b.payment_method)) AS method,
             COUNT(CASE WHEN ${B.valid} THEN 1 END) AS bookings,
             COALESCE(SUM(CASE WHEN ${B.paid} THEN b.total_amount END), 0) AS revenue,
             COALESCE(SUM(CASE WHEN ${B.unpaid} THEN b.total_amount END), 0) AS uncollected
      FROM bookings b
      WHERE b.booking_date BETWEEN ? AND ?
-     GROUP BY b.payment_method`,
+     GROUP BY LOWER(TRIM(b.payment_method))`,
     range
   )
-  const payments = {
-    gcash: { bookings: 0, revenue: 0, uncollected: 0 },
-    cash: { bookings: 0, revenue: 0, uncollected: 0 },
-  }
+
   payRows.forEach((r) => {
-    payments[r.method] = {
-      bookings: r.bookings,
-      revenue: Number(r.revenue),
-      uncollected: Number(r.uncollected),
+    const code = String(r.method || '').trim().toLowerCase()
+    if (!code) return
+    if (!payments[code]) {
+      payments[code] = {
+        label: formatPaymentLabel(code),
+        bookings: 0,
+        revenue: 0,
+        uncollected: 0,
+      }
     }
+    payments[code].bookings = Number(r.bookings || 0)
+    payments[code].revenue = Number(r.revenue || 0)
+    payments[code].uncollected = Number(r.uncollected || 0)
   })
 
   /* ---- rentals ---- */
