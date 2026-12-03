@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import api from '../services/api'
 import { downloadBookingReceipt } from '../utils/downloadReceipt'
-import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
+import { getImageUrl } from '../utils/imageUrl'
 
 const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const toTime = (m) =>
@@ -381,6 +381,11 @@ export default function Booking() {
 
   useEffect(() => {
     if (step !== 3) return
+    if (sessions.length === 0) {
+      setQuote(null)
+      setQuoteError('Choose at least one valid time slot')
+      return
+    }
     setQuoteError('')
     api
       .post('/bookings/quote', bookingBody(promoCode))
@@ -389,7 +394,7 @@ export default function Booking() {
         setQuote(null)
         setQuoteError(err.response?.data?.message || 'Failed to compute price')
       })
-  }, [step, promoCode])
+  }, [step, promoCode, sessions.length])
 
   const toggleSlot = (slot) => {
     if (!court) return
@@ -439,6 +444,10 @@ export default function Booking() {
   }
 
   const handleProceedToRentals = async () => {
+    if (sessions.length === 0) {
+      setSlotHint('Please select at least one time slot before proceeding.')
+      return
+    }
     setSlotHint('')
     setLocking(true)
     try {
@@ -473,6 +482,10 @@ export default function Booking() {
   const applyPromo = async () => {
     const code = promoInput.trim().toUpperCase()
     if (!code) return
+    if (sessions.length === 0) {
+      setPromoError('Choose at least one valid time slot first')
+      return
+    }
     setPromoError('')
     try {
       await api.post('/bookings/quote', bookingBody(code))
@@ -502,6 +515,10 @@ export default function Booking() {
 
   const submit = async () => {
     setSubmitError('')
+    if (sessions.length === 0) {
+      setSubmitError('Please select at least one valid time slot')
+      return
+    }
     if (!method || !selectedMethodObj) {
       setSubmitError('No payment method is available right now')
       return
