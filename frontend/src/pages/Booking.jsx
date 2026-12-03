@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -100,6 +100,9 @@ export default function Booking() {
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [locking, setLocking] = useState(false)
 
+  // Ref to prevent late availability poll responses from clearing self-locked slots
+  const isSelfLockedRef = useRef(false)
+
   // step 1
   const [date, setDate] = useState(today)
   const [avail, setAvail] = useState(null)
@@ -193,6 +196,7 @@ export default function Booking() {
   const selectedMethodObj = methods.find((m) => m.key === method) || null
 
   const clearLock = async (idsToRelease = lockIds) => {
+    isSelfLockedRef.current = false
     setLockIds([])
     setLockExpiresAt(null)
     setSecondsLeft(0)
@@ -210,7 +214,7 @@ export default function Booking() {
       .get('/bookings/availability', { params: { court_id: courtId, date: targetDate } })
       .then(({ data }) => {
         setAvail(data)
-        if (silent && data?.slots) {
+        if (silent && data?.slots && !isSelfLockedRef.current && !locking && lockIds.length === 0) {
           const unavailableSet = new Set(
             data.slots.filter((s) => !s.available).map((s) => s.start)
           )
@@ -312,17 +316,23 @@ export default function Booking() {
   useEffect(() => {
     if (step !== 1 || !date || !courtId || done) return
     const poll = setInterval(() => {
-      fetchAvailability(date, true)
+      if (!isSelfLockedRef.current && !locking) {
+        fetchAvailability(date, true)
+      }
     }, 2000)
 
-    const onFocus = () => fetchAvailability(date, true)
+    const onFocus = () => {
+      if (!isSelfLockedRef.current && !locking) {
+        fetchAvailability(date, true)
+      }
+    }
     window.addEventListener('focus', onFocus)
 
     return () => {
       clearInterval(poll)
       window.removeEventListener('focus', onFocus)
     }
-  }, [step, courtId, date, selectedItems, done])
+  }, [step, courtId, date, selectedItems, done, locking])
 
   useEffect(() => {
     if (!lockExpiresAt || done) return
@@ -450,6 +460,7 @@ export default function Booking() {
     }
     setSlotHint('')
     setLocking(true)
+    isSelfLockedRef.current = true
     try {
       const { data } = await api.post('/bookings/lock', {
         booking_date: date,
@@ -460,6 +471,7 @@ export default function Booking() {
       setSecondsLeft(data.expires_in_seconds || 600)
       setStep(2)
     } catch (err) {
+      isSelfLockedRef.current = false
       setSlotHint(err.response?.data?.message || 'Could not hold selected slots. Please try again.')
       fetchAvailability(date)
     } finally {
@@ -545,6 +557,7 @@ export default function Booking() {
 
     try {
       const { data } = await api.post('/bookings', body)
+      isSelfLockedRef.current = false
       setLockIds([])
       setLockExpiresAt(null)
       setDone(data)
