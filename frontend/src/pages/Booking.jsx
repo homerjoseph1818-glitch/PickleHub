@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import api from '../services/api'
 import { downloadBookingReceipt } from '../utils/downloadReceipt'
+import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
 
 const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const toTime = (m) =>
@@ -633,7 +634,7 @@ export default function Booking() {
         <div className="flex items-center gap-3.5 sm:gap-4">
           {court.image ? (
             <img
-              src={`/uploads/${court.image}`}
+              src={getImageUrl(court.image)}
               alt={court.name}
               className="h-20 w-24 sm:w-28 rounded-xl object-cover shrink-0 border border-green-500/20"
             />
@@ -1115,7 +1116,7 @@ export default function Booking() {
                   {selectedMethodObj.qrImage && (
                     <div className="shrink-0 self-center sm:self-start">
                       <img
-                        src={`/uploads/${selectedMethodObj.qrImage}`}
+                        src={getImageUrl(selectedMethodObj.qrImage)}
                         alt={`${selectedMethodObj.label} QR`}
                         className="max-h-52 w-auto max-w-full rounded-xl bg-white p-2"
                       />

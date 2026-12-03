@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 import api from '../services/api'
 import { downloadBookingReceipt } from '../utils/downloadReceipt'
+import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
 
 const PAGE_SIZE = 5
 
@@ -1037,13 +1038,13 @@ export default function MyBookings({ mode = 'active' }) {
 
                   {b.payment_receipt && (
                     <a
-                      href={`/uploads/${b.payment_receipt}`}
+                      href={getImageUrl(b.payment_receipt)}
                       target="_blank"
                       rel="noreferrer"
                       className="block pt-1"
                     >
                       <img
-                        src={`/uploads/${b.payment_receipt}`}
+                        src={getImageUrl(b.payment_receipt)}
                         alt="Payment screenshot"
                         className="max-h-64 w-full object-contain rounded-xl border border-green-500/30 bg-green-950 p-2"
                       />

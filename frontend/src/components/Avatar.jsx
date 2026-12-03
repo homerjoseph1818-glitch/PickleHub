@@ -1,8 +1,10 @@
+import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
+
 export default function Avatar({ user, size = 'h-10 w-10' }) {
   if (user.profile_picture) {
     return (
       <img
-        src={`/uploads/${user.profile_picture}`}
+        src={getImageUrl(user.profile_picture)}
         alt={user.full_name}
         title={user.full_name}
         className={`${size} shrink-0 rounded-full object-cover`}

@@ -18,6 +18,7 @@ import {
   Loader2,
   Upload,
 } from 'lucide-react'
+import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
 
 const inputClass =
   'w-full rounded-xl px-4 py-2.5 text-sm bg-green-950/75 text-white placeholder-green-400/50 border border-green-700/70 hover:border-green-500/80 focus:bg-green-950 focus:outline-none focus:ring-2 focus:ring-emerald-400/80 focus:border-transparent transition-all duration-200'
@@ -138,7 +139,7 @@ export default function Profile() {
   }
 
   const shownPhoto =
-    preview || (!removePic && profile?.profile_picture ? `/uploads/${profile.profile_picture}` : null)
+    preview || (!removePic && profile?.profile_picture ? getImageUrl(profile.profile_picture) : null)
 
   const hasProfileChanges =
     profile &&

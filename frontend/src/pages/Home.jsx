@@ -19,6 +19,7 @@ import {
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import LocationMap from '../components/LocationMap'
+import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
 
 const fmt12 = (t) => {
   const h = Number(t.slice(0, 2))
@@ -530,7 +531,7 @@ export default function Home() {
                       <div className="relative h-48 bg-green-950 border-b border-green-500/20 overflow-hidden">
                         {c.image ? (
                           <img
-                            src={`/uploads/${c.image}`}
+                            src={getImageUrl(c.image)}
                             alt={c.name}
                             className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />

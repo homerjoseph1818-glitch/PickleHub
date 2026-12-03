@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import api from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
+import { getImageUrl } from '../../utils/imageUrl'
 
 const inputClass =
   'w-full rounded-xl px-3.5 py-2.5 text-sm bg-green-950 text-white placeholder-green-300/60 border border-green-700 hover:border-green-500 focus:outline-none focus:border-green-400 transition'
@@ -271,7 +272,7 @@ export default function PaymentSettings() {
   const activeMethods = methods.filter((m) => m.is_active)
   const shownDetailQr =
     detailForm.qrPreview ||
-    (!detailForm.remove_qr && selectedMethod?.qr_image ? `/uploads/${selectedMethod.qr_image}` : null)
+    (!detailForm.remove_qr && selectedMethod?.qr_image ? getImageUrl(selectedMethod.qr_image) : null)
 
   const previewMethod =
     activeMethods.find((m) => m.code === selectedCode) || activeMethods[0] || null
@@ -354,7 +355,7 @@ export default function PaymentSettings() {
                         <div className="flex items-center gap-3 min-w-0">
                           {pm.qr_image ? (
                             <img
-                              src={`/uploads/${pm.qr_image}`}
+                              src={getImageUrl(pm.qr_image)}
                               alt={pm.label}
                               className="h-11 w-11 rounded-lg object-contain bg-white p-0.5 shrink-0"
                             />
@@ -628,12 +629,12 @@ export default function PaymentSettings() {
 
                       {previewMethod.requires_receipt && (
                         <div className="mx-auto h-64 w-64 rounded-xl bg-white p-2 overflow-hidden flex items-center justify-center shadow-inner">
-                          {(previewMethod.code === selectedCode ? shownDetailQr : previewMethod.qr_image ? `/uploads/${previewMethod.qr_image}` : null) ? (
+                          {(previewMethod.code === selectedCode ? getImageUrl(shownDetailQr) : previewMethod.qr_image ? getImageUrl(previewMethod.qr_image) : null) ? (
                             <img
                               src={
                                 previewMethod.code === selectedCode
-                                  ? shownDetailQr
-                                  : `/uploads/${previewMethod.qr_image}`
+                                  ? getImageUrl(shownDetailQr)
+                                  : getImageUrl(previewMethod.qr_image)
                               }
                               alt="QR preview"
                               className="h-full w-full object-contain"

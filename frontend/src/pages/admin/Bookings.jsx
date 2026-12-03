@@ -26,6 +26,7 @@ import {
 import api from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { useSearchParams } from 'react-router-dom'
+import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
 
 const PAGE_SIZE = 10
 
@@ -1802,9 +1803,9 @@ export default function Bookings() {
                       </span>
                     </Row>
                     {detail.payment_receipt ? (
-                      <a href={`/uploads/${detail.payment_receipt}`} target="_blank" rel="noreferrer" className="block pt-1">
+                      <a href={getImageUrl(detail.payment_receipt)} target="_blank" rel="noreferrer" className="block pt-1">
                         <img
-                          src={`/uploads/${detail.payment_receipt}`}
+                          src={getImageUrl(detail.payment_receipt)}
                           alt="Payment screenshot"
                           className="max-h-72 w-full object-contain rounded-lg border border-green-800 bg-green-950"
                         />

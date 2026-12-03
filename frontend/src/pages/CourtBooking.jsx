@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Search, SlidersHorizontal, ArrowUpRight, Flame } from 'lucide-react'
 import api from '../services/api'
+import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
 
 const STATUS = {
   available: { label: 'Available', cls: 'bg-green-500 text-green-950 shadow-sm' },
@@ -118,7 +119,7 @@ export default function CourtBooking() {
               <div className="relative h-56 bg-green-950 border-b border-green-500/20">
                 {c.image ? (
                   <img
-                    src={`/uploads/${c.image}`}
+                    src={getImageUrl(c.image)}
                     alt={c.name}
                     className="h-full w-full object-cover"
                   />
