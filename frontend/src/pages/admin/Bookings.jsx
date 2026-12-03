@@ -26,7 +26,7 @@ import {
 import api from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { useSearchParams } from 'react-router-dom'
-import { getImageUrl } from '../utils/imageUrl' // o '../../utils/imageUrl' depende sa folder depth
+import { getImageUrl } from '../../utils/imageUrl'
 
 const PAGE_SIZE = 10
 
