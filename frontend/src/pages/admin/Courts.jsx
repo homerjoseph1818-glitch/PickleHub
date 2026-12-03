@@ -25,6 +25,26 @@ const fmt12 = (t) => {
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`
 }
 
+const API_ORIGIN = (import.meta.env.VITE_API_URL || 'https://picklehub-q91s.onrender.com')
+  .replace(/\/api\/?$/, '')
+  .replace(/\/+$/, '')
+
+const getCourtImageUrl = (image) => {
+  if (!image) return ''
+  if (
+    image.startsWith('http://') ||
+    image.startsWith('https://') ||
+    image.startsWith('blob:') ||
+    image.startsWith('data:')
+  ) {
+    return image
+  }
+  const cleanPath = image.replace(/^\/+/, '')
+  return cleanPath.startsWith('uploads/')
+    ? `${API_ORIGIN}/${cleanPath}`
+    : `${API_ORIGIN}/uploads/${cleanPath}`
+}
+
 const emptyForm = {
   name: '',
   description: '',
@@ -100,7 +120,7 @@ export default function Courts() {
       status: court.status,
     })
     setFile(null)
-    setPreview(court.image ? `/uploads/${court.image}` : null)
+    setPreview(court.image ? getCourtImageUrl(court.image) : null)
     setFormError('')
     setModalOpen(true)
   }
@@ -212,7 +232,11 @@ export default function Courts() {
             >
               <div className="relative">
                 {c.image ? (
-                  <img src={`/uploads/${c.image}`} alt={c.name} className="h-44 w-full object-cover" />
+                  <img
+                    src={getCourtImageUrl(c.image)}
+                    alt={c.name}
+                    className="h-44 w-full object-cover"
+                  />
                 ) : (
                   <div className="h-44 bg-green-950 flex items-center justify-center text-green-300/70 text-sm">
                     No image
