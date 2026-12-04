@@ -15,7 +15,8 @@ const register = (role) => async (req, res) => {
   const pwError = validatePassword(password)
   if (pwError) return res.status(400).json({ message: pwError })
 
-  const [exists] = await pool.query('SELECT id FROM users WHERE email = ?', [email])
+  const normalizedEmail = String(email).trim().toLowerCase()
+  const [exists] = await pool.query('SELECT id FROM users WHERE email = ? LIMIT 1', [normalizedEmail])
   if (exists.length) {
     return res.status(409).json({ message: 'Email already registered' })
   }
@@ -26,10 +27,10 @@ const register = (role) => async (req, res) => {
   const [result] = await pool.query(
     `INSERT INTO users (full_name, email, contact_number, password, role, status)
      VALUES (?, ?, ?, ?, ?, ?)`,
-    [full_name, email, contact_number || null, hash, role, status]
+    [full_name, normalizedEmail, contact_number || null, hash, role, status]
   )
 
-  await logActivity({
+  logActivity({
     userId: result.insertId,
     action: role === 'admin' ? 'Admin registration submitted' : 'Account created',
     description:
@@ -37,7 +38,7 @@ const register = (role) => async (req, res) => {
         ? `${full_name} requested admin access`
         : `New customer account: ${full_name}`,
     ip: clientIp(req),
-  })
+  }).catch(() => {})
 
   res.status(201).json({
     message:
@@ -64,23 +65,30 @@ export const login = async (req, res) => {
     return res.status(400).json({ message: 'Email and password are required' })
   }
 
-  const [rows] = await pool.query('SELECT * FROM users WHERE email = ?', [email])
+  const normalizedEmail = String(email).trim().toLowerCase()
+  const [rows] = await pool.query(
+    `SELECT id, full_name, email, password, role, status, is_default_admin, profile_picture
+     FROM users
+     WHERE email = ?
+     LIMIT 1`,
+    [normalizedEmail]
+  )
   const user = rows[0]
 
   if (!user || !(await bcrypt.compare(password, user.password))) {
-    await failedLogin(req, user, email, user ? 'wrong password' : 'unknown email')
+    failedLogin(req, user, email, user ? 'wrong password' : 'unknown email').catch(() => {})
     return res.status(401).json({ message: 'Invalid email or password' })
   }
   if (user.status === 'pending') {
-    await failedLogin(req, user, email, 'account pending approval')
+    failedLogin(req, user, email, 'account pending approval').catch(() => {})
     return res.status(403).json({ message: 'Your account is still waiting for approval' })
   }
   if (user.status === 'rejected') {
-    await failedLogin(req, user, email, 'admin request was rejected')
+    failedLogin(req, user, email, 'admin request was rejected').catch(() => {})
     return res.status(403).json({ message: 'Your admin request was rejected' })
   }
   if (user.status === 'inactive') {
-    await failedLogin(req, user, email, 'account is deactivated')
+    failedLogin(req, user, email, 'account is deactivated').catch(() => {})
     return res.status(403).json({ message: 'Your account is deactivated' })
   }
 
@@ -90,12 +98,12 @@ export const login = async (req, res) => {
     { expiresIn: '1d' }
   )
 
-  await logActivity({
+  logActivity({
     userId: user.id,
     action: 'User logged in',
     description: `${user.full_name} logged in`,
     ip: clientIp(req),
-  })
+  }).catch(() => {})
 
   res.json({
     token,
@@ -111,11 +119,12 @@ export const login = async (req, res) => {
 }
 
 export const logout = async (req, res) => {
-  await logActivity({
+  logActivity({
     userId: req.user.id,
     action: 'User logged out',
     description: 'Logged out',
-  })
+    ip: clientIp(req),
+  }).catch(() => {})
   res.json({ message: 'Logged out' })
 }
 
@@ -127,10 +136,12 @@ export const forgotPassword = async (req, res) => {
     return res.status(400).json({ message: 'Please enter your email address' })
   }
 
-  const [rows] = await pool.query('SELECT * FROM users WHERE email = ?', [email])
+  const [rows] = await pool.query(
+    'SELECT id, full_name, email, status FROM users WHERE email = ? LIMIT 1',
+    [email]
+  )
   const user = rows[0]
 
-  // Generic success response para hindi ma-enumerate kung aling emails ang registered
   if (!user || user.status === 'rejected') {
     return res.json({
       message: 'If that email is registered, a 6-digit verification code has been sent.',
@@ -151,12 +162,12 @@ export const forgotPassword = async (req, res) => {
     otp,
   })
 
-  await logActivity({
+  logActivity({
     userId: user.id,
     action: 'Password reset requested',
     description: `Sent password reset OTP to ${user.email}`,
     ip: clientIp(req),
-  })
+  }).catch(() => {})
 
   res.json({
     message: 'If that email is registered, a 6-digit verification code has been sent.',
@@ -178,7 +189,8 @@ export const resetPassword = async (req, res) => {
   const [rows] = await pool.query(
     `SELECT id, full_name, reset_otp, reset_otp_expires
      FROM users
-     WHERE email = ?`,
+     WHERE email = ?
+     LIMIT 1`,
     [email]
   )
   const user = rows[0]
@@ -199,12 +211,12 @@ export const resetPassword = async (req, res) => {
     [hash, user.id]
   )
 
-  await logActivity({
+  logActivity({
     userId: user.id,
     action: 'Password reset completed',
     description: `${user.full_name} reset their password via email OTP`,
     ip: clientIp(req),
-  })
+  }).catch(() => {})
 
   res.json({ message: 'Password updated! You can now sign in with your new password.' })
 }

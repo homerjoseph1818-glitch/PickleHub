@@ -95,8 +95,6 @@ export const sendBookingEmail = async ({
   }
 
   try {
-    const venue = await getVenueLocation()
-
     const config = {
       submitted: {
         subject: `[PickleHub] Booking Received — Pending Approval (${referenceNo})`,
@@ -149,25 +147,30 @@ export const sendBookingEmail = async ({
 
     if (!config) return false
 
+    const needsQr = ['approved', 'reschedule_approved'].includes(type) && !!referenceNo
+    const baseUrl = (
+      process.env.APP_URL ||
+      process.env.FRONTEND_URL ||
+      'http://192.168.0.163:5173'
+    ).replace(/\/+$/, '')
+    const qrText = needsQr ? `${baseUrl}/pass/${encodeURIComponent(referenceNo)}` : ''
+
+    const [venue, qrBuffer] = await Promise.all([
+      getVenueLocation(),
+      needsQr
+        ? QRCode.toBuffer(qrText, {
+            width: 240,
+            margin: 2,
+            errorCorrectionLevel: 'M',
+            color: { dark: '#052e16', light: '#ffffff' },
+          })
+        : Promise.resolve(null),
+    ])
+
     let qrBlock = ''
     let qrAttachment = null
 
-    if (['approved', 'reschedule_approved'].includes(type) && referenceNo) {
-      const baseUrl = (
-        process.env.APP_URL ||
-        process.env.FRONTEND_URL ||
-        'http://192.168.0.163:5173'
-      ).replace(/\/+$/, '')
-
-      const qrText = `${baseUrl}/pass/${encodeURIComponent(referenceNo)}`
-
-      const qrBuffer = await QRCode.toBuffer(qrText, {
-        width: 240,
-        margin: 2,
-        errorCorrectionLevel: 'M',
-        color: { dark: '#052e16', light: '#ffffff' },
-      })
-
+    if (needsQr && qrBuffer) {
       qrAttachment = {
         name: `qr-${referenceNo}.png`,
         content: qrBuffer.toString('base64'),
