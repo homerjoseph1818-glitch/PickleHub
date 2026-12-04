@@ -7,15 +7,24 @@ const inputClass =
   'w-full rounded-xl p-3 text-sm sm:text-base bg-green-950 text-white placeholder-green-300/60 border border-green-500/30 focus:outline-none focus:border-green-400 transition'
 
 const parseCoords = (text) => {
-  const s = text.trim()
+  const s = String(text || '').trim()
   if (!s) return { empty: true }
+
   const m =
     s.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/) ||
+    s.match(/[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/) ||
+    s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/) ||
     s.match(/^(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)$/)
-  if (!m) return { error: 'Use this format: 14.6507, 120.9472 (or paste a Google Maps URL)' }
+
+  if (!m) {
+    return {
+      error: 'Use format: 14.6507, 120.9472 or paste a Google Maps URL with coordinates',
+    }
+  }
+
   const lat = Number(m[1])
   const lng = Number(m[2])
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
     return { error: 'Those coordinates are out of range' }
   }
   return { lat, lng }
