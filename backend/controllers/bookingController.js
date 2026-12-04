@@ -8,6 +8,28 @@ const DEFAULT_MAX_HOURS = 4
 const LOCK_MINUTES = 10
 const TIME = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
+const MANILA_TZ = 'Asia/Manila'
+
+const getManilaNow = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: MANILA_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date())
+
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]))
+  const hour = Number(map.hour) % 24
+  const minute = Number(map.minute)
+
+  return {
+    dateStr: `${map.year}-${map.month}-${map.day}`,
+    mins: hour * 60 + minute,
+  }
+}
 
 const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 const endMin = (t) => {
@@ -18,7 +40,7 @@ const toTime = (m) =>
   `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const toDbTime = (t) => (t === '24:00' ? '23:59:59' : t)
 const round = (n) => Math.round(n * 100) / 100
-const todayStr = () => new Date().toLocaleDateString('en-CA')
+const todayStr = () => getManilaNow().dateStr
 
 const fmt12 = (t) => {
   if (!t) return ''
@@ -218,9 +240,9 @@ const getSlots = async (db, court, date, excludeBookingId = null) => {
     ...booked.map((r) => ({ s: toMin(r.start_t), e: endMin(r.end_t), reason: r.status })),
   ]
 
-  const now = new Date()
-  const isToday = date === todayStr()
-  const nowM = now.getHours() * 60 + now.getMinutes()
+  const manilaNow = getManilaNow()
+  const isToday = date === manilaNow.dateStr
+  const nowM = manilaNow.mins
 
   const slots = []
   for (let m = openM; m + 60 <= closeM; m += 60) {
@@ -232,6 +254,7 @@ const getSlots = async (db, court, date, excludeBookingId = null) => {
       end: toTime(m + 60),
       available: !hit && !passed,
       locked: hit?.reason === 'locked',
+      passed,
       rate: rateInfo.rate,
       is_peak: rateInfo.is_peak,
     })
@@ -693,6 +716,7 @@ export const lockSlot = async (req, res) => {
     conn.release()
   }
 }
+
 export const getBookingPass = async (req, res) => {
   const ref = String(req.params.referenceNo || '').trim().toUpperCase()
   if (!ref) {
@@ -922,6 +946,7 @@ export const createBooking = async (req, res) => {
 
     if (!activePm.requires_receipt) removeFile(req.file?.filename)
 
+    let emailSent = false
     const [[customer]] = await pool.query(
       'SELECT full_name, email FROM users WHERE id = ?',
       [req.user.id]
@@ -932,7 +957,7 @@ export const createBooking = async (req, res) => {
         .map((s) => `${s.court_name} (${fmt12(s.start)} – ${fmt12(s.end)})`)
         .join(' · ')
 
-      sendBookingEmail({
+      emailSent = await sendBookingEmail({
         to: customer.email,
         customerName: customer.full_name,
         type: 'submitted',
@@ -951,6 +976,7 @@ export const createBooking = async (req, res) => {
       message: 'Booking submitted',
       reference_no: reference,
       total_amount: quote.total,
+      email_sent: emailSent,
     })
   } catch (err) {
     await conn.rollback()

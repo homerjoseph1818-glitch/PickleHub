@@ -2,13 +2,16 @@ import nodemailer from 'nodemailer'
 import QRCode from 'qrcode'
 import pool from '../config/db.js'
 
+const gmailUser = process.env.GMAIL_USER?.trim()
+const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '')
+
 const transporter =
-  process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD
+  gmailUser && gmailPass
     ? nodemailer.createTransport({
         service: 'gmail',
         auth: {
-          user: process.env.GMAIL_USER,
-          pass: process.env.GMAIL_APP_PASSWORD.replace(/\s+/g, ''),
+          user: gmailUser,
+          pass: gmailPass,
         },
       })
     : null
@@ -59,14 +62,22 @@ export const sendBookingEmail = async ({
   paymentMethod = '',
   adminNote = '',
 }) => {
-  if (!transporter || !to) return
+  if (!transporter || !to) {
+    console.warn('[Mailer] Skipped email: missing GMAIL_USER/GMAIL_APP_PASSWORD or recipient', {
+      hasTransporter: !!transporter,
+      to,
+      type,
+      referenceNo,
+    })
+    return false
+  }
 
   try {
     const venue = await getVenueLocation()
 
     const config = {
       submitted: {
-        subject: `[PickleHub] Booking Received (${referenceNo})`,
+        subject: `[PickleHub] Booking Received — Pending Approval (${referenceNo})`,
         badge: 'PENDING APPROVAL',
         badgeColor: '#facc15',
         badgeText: '#052e16',
@@ -114,7 +125,7 @@ export const sendBookingEmail = async ({
       },
     }[type]
 
-    if (!config) return
+    if (!config) return false
 
     let qrBlock = ''
     const attachments = []
@@ -237,14 +248,17 @@ export const sendBookingEmail = async ({
     `
 
     await transporter.sendMail({
-      from: `"PickleHub" <${process.env.GMAIL_USER}>`,
+      from: `"PickleHub" <${gmailUser}>`,
       to,
       subject: config.subject,
       html,
       attachments,
     })
+    console.log(`[Mailer] Booking email sent (${type}) to ${to} for ${referenceNo}`)
+    return true
   } catch (err) {
-    console.error('Failed to send booking email:', err.message)
+    console.error('[Mailer] Failed to send booking email:', err.message)
+    return false
   }
 }
 
@@ -284,12 +298,12 @@ export const sendPasswordResetEmail = async ({ to, customerName, otp }) => {
     `
 
     await transporter.sendMail({
-      from: `"PickleHub" <${process.env.GMAIL_USER}>`,
+      from: `"PickleHub" <${gmailUser}>`,
       to,
       subject: `[PickleHub] Password Reset Code: ${otp}`,
       html,
     })
   } catch (err) {
-    console.error('Failed to send reset email:', err.message)
+    console.error('[Mailer] Failed to send reset email:', err.message)
   }
 }
