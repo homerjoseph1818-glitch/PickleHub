@@ -8,7 +8,13 @@ const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '')
 const transporter =
   gmailUser && gmailPass
     ? nodemailer.createTransport({
-        service: 'gmail',
+        host: 'smtp.gmail.com',
+        port: 465,
+        secure: true,
+        family: 4,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
         auth: {
           user: gmailUser,
           pass: gmailPass,
