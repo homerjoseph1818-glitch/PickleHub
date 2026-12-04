@@ -1,10 +1,6 @@
-import fs from 'fs'
 import pool from '../config/db.js'
 import { logActivity, diff } from '../utils/activityLog.js'
-
-const removeFile = (filename) => {
-  if (filename) fs.unlink(`uploads/${filename}`, () => {})
-}
+import { uploadToCloudinary } from '../utils/cloudinary.js'
 
 const logAction = (adminId, action, description, extra = {}) =>
   logActivity({ userId: adminId, action, description, ...extra })
@@ -51,13 +47,12 @@ export const savePaymentSettings = async (req, res) => {
   const number = (gcash_number || '').trim()
 
   if (number && !/^[0-9+\s-]{7,20}$/.test(number)) {
-    removeFile(req.file?.filename)
     return res.status(400).json({ message: 'Invalid GCash number' })
   }
 
   const current = await readPayment()
   let qr = current.gcash_qr
-  if (req.file) qr = req.file.filename
+  if (req.file) qr = await uploadToCloudinary(req.file, 'picklehub/payments')
   else if (remove_qr === 'true') qr = ''
 
   await upsert([
@@ -66,8 +61,6 @@ export const savePaymentSettings = async (req, res) => {
     ['gcash_qr', qr],
     ['cash_enabled', cash_enabled === 'false' ? '0' : '1'],
   ])
-
-  if (qr !== current.gcash_qr) removeFile(current.gcash_qr)
 
   const cashNow = cash_enabled !== 'false'
   const cashChanged = cashNow !== current.cash_enabled
@@ -110,7 +103,6 @@ export const createPaymentMethod = async (req, res) => {
     .replace(/^_|_$/g, '')
 
   if (!label || !code) {
-    removeFile(req.file?.filename)
     return res.status(400).json({ message: 'Payment method name is required' })
   }
 
@@ -119,11 +111,12 @@ export const createPaymentMethod = async (req, res) => {
   const instructions = String(req.body.instructions || '').trim() || null
   const requiresReceipt = toBoolFlag(req.body.requires_receipt, true) ? 1 : 0
   const sortOrder = Number.isInteger(Number(req.body.sort_order)) ? Number(req.body.sort_order) : 0
-  const qrImage = req.file ? req.file.filename : null
+  const qrImage = req.file
+    ? await uploadToCloudinary(req.file, 'picklehub/payment-methods')
+    : null
 
   const [existing] = await pool.query('SELECT id FROM payment_methods WHERE code = ?', [code])
   if (existing.length) {
-    removeFile(qrImage)
     return res.status(409).json({ message: 'A payment method with that code already exists' })
   }
 
@@ -148,13 +141,11 @@ export const updatePaymentMethod = async (req, res) => {
   const id = Number(req.params.id)
   const [[existing]] = await pool.query('SELECT * FROM payment_methods WHERE id = ?', [id])
   if (!existing) {
-    removeFile(req.file?.filename)
     return res.status(404).json({ message: 'Payment method not found' })
   }
 
   const label = req.body.label !== undefined ? String(req.body.label).trim() : existing.label
   if (!label) {
-    removeFile(req.file?.filename)
     return res.status(400).json({ message: 'Payment method label cannot be empty' })
   }
 
@@ -189,7 +180,7 @@ export const updatePaymentMethod = async (req, res) => {
 
   let qrImage = existing.qr_image
   if (req.file) {
-    qrImage = req.file.filename
+    qrImage = await uploadToCloudinary(req.file, 'picklehub/payment-methods')
   } else if (toBoolFlag(req.body.remove_qr, false)) {
     qrImage = null
   }
@@ -201,8 +192,6 @@ export const updatePaymentMethod = async (req, res) => {
      WHERE id = ?`,
     [label, accountName, accountNumber, instructions, qrImage, requiresReceipt, isActive, sortOrder, id]
   )
-
-  if (qrImage !== existing.qr_image) removeFile(existing.qr_image)
 
   await logAction(
     req.user.id,
@@ -225,7 +214,6 @@ export const deletePaymentMethod = async (req, res) => {
   }
 
   await pool.query('DELETE FROM payment_methods WHERE id = ?', [id])
-  removeFile(existing.qr_image)
 
   await logAction(
     req.user.id,

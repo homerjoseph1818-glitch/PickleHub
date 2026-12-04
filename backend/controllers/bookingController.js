@@ -1,4 +1,4 @@
-import fs from 'fs'
+import { uploadToCloudinary } from '../utils/cloudinary.js'
 import pool from '../config/db.js'
 import { HttpError } from '../utils/httpError.js'
 import { logActivity } from '../utils/activityLog.js'
@@ -831,7 +831,9 @@ export const createBooking = async (req, res) => {
 
     const { quote } = await prepare(conn, input, req.user.id, true, validLock?.id || null)
 
-    const receipt = activePm.requires_receipt ? req.file.filename : null
+    const receipt = activePm.requires_receipt
+  ? await uploadToCloudinary(req.file, 'picklehub/receipts')
+  : null
     const paymentStatus = activePm.requires_receipt ? 'pending' : 'unpaid'
     const primarySession = input.sessions[0]
     const lastSession = input.sessions[input.sessions.length - 1]
@@ -944,8 +946,6 @@ export const createBooking = async (req, res) => {
       next: { reference_no: reference, total: quote.total, payment_method: activePm.code },
     })
 
-    if (!activePm.requires_receipt) removeFile(req.file?.filename)
-
     let emailSent = false
     const [[customer]] = await pool.query(
       'SELECT full_name, email FROM users WHERE id = ?',
@@ -980,7 +980,6 @@ export const createBooking = async (req, res) => {
     })
   } catch (err) {
     await conn.rollback()
-    removeFile(req.file?.filename)
     throw err
   } finally {
     conn.release()

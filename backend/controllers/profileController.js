@@ -1,13 +1,9 @@
-import fs from 'fs'
 import bcrypt from 'bcryptjs'
 import pool from '../config/db.js'
 import { HttpError } from '../utils/httpError.js'
 import { validatePassword } from '../utils/password.js'
 import { logActivity, diff } from '../utils/activityLog.js'
-
-const removeFile = (filename) => {
-  if (filename) fs.unlink(`uploads/${filename}`, () => {})
-}
+import { uploadToCloudinary } from '../utils/cloudinary.js'
 
 const logAdmin = (req, action, description, extra = {}) =>
   logActivity({ userId: req.user.id, action, description, ...extra })
@@ -28,11 +24,9 @@ export const updateProfile = async (req, res) => {
   const contact = (req.body.contact_number || '').trim()
 
   if (fullName.length < 2) {
-    removeFile(req.file?.filename)
     throw new HttpError(400, 'Please enter your full name')
   }
   if (contact && !/^[0-9+\s-]{7,20}$/.test(contact)) {
-    removeFile(req.file?.filename)
     throw new HttpError(400, 'Invalid contact number')
   }
 
@@ -43,14 +37,13 @@ export const updateProfile = async (req, res) => {
   const old = rows[0]?.profile_picture || null
 
   let picture = old
-  if (req.file) picture = req.file.filename
+  if (req.file) picture = await uploadToCloudinary(req.file, 'picklehub/profiles')
   else if (req.body.remove_picture === 'true') picture = null
 
   await pool.query(
     'UPDATE users SET full_name = ?, contact_number = ?, profile_picture = ? WHERE id = ?',
     [fullName, contact || null, picture, req.user.id]
   )
-  if (picture !== old) removeFile(old)
 
   const { previous, next, changed } = diff(
     rows[0] || {},

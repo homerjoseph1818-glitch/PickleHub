@@ -1,13 +1,9 @@
-import fs from 'fs'
 import pool from '../config/db.js'
 import { logActivity, diff } from '../utils/activityLog.js'
+import { uploadToCloudinary } from '../utils/cloudinary.js'
 
 const STATUSES = ['available', 'unavailable', 'maintenance']
 const TIME = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/
-
-const removeFile = (filename) => {
-  if (filename) fs.unlink(`uploads/${filename}`, () => {})
-}
 
 const logAction = (adminId, action, description, extra = {}) =>
   logActivity({ userId: adminId, action, description, ...extra })
@@ -84,13 +80,15 @@ export const getCourt = async (req, res) => {
 export const createCourt = async (req, res) => {
   const error = validate(req.body)
   if (error) {
-    removeFile(req.file?.filename)
     return res.status(400).json({ message: error })
   }
 
   const { name, description, category, amenities, hourly_rate, status } = req.body
   const peak = normalizePeak(req.body)
   const dbPeakEnd = peak.peak_end_time === '24:00' ? '23:59:59' : peak.peak_end_time
+  const imageUrl = req.file
+    ? await uploadToCloudinary(req.file, 'picklehub/courts')
+    : null
 
   const [result] = await pool.query(
     `INSERT INTO courts
@@ -102,7 +100,7 @@ export const createCourt = async (req, res) => {
       description || null,
       category || null,
       amenities || null,
-      req.file?.filename || null,
+      imageUrl,
       hourly_rate,
       peak.peak_hourly_rate,
       peak.peak_start_time,
@@ -127,13 +125,11 @@ export const createCourt = async (req, res) => {
 export const updateCourt = async (req, res) => {
   const [rows] = await pool.query(`${COURT_SELECT} WHERE id = ?`, [req.params.id])
   if (!rows.length) {
-    removeFile(req.file?.filename)
     return res.status(404).json({ message: 'Court not found' })
   }
 
   const error = validate(req.body)
   if (error) {
-    removeFile(req.file?.filename)
     return res.status(400).json({ message: error })
   }
 
@@ -141,7 +137,9 @@ export const updateCourt = async (req, res) => {
   const { name, description, category, amenities, hourly_rate, status } = req.body
   const peak = normalizePeak(req.body)
   const dbPeakEnd = peak.peak_end_time === '24:00' ? '23:59:59' : peak.peak_end_time
-  const image = req.file ? req.file.filename : old.image
+  const image = req.file
+    ? await uploadToCloudinary(req.file, 'picklehub/courts')
+    : old.image
 
   await pool.query(
     `UPDATE courts
@@ -164,8 +162,6 @@ export const updateCourt = async (req, res) => {
       req.params.id,
     ]
   )
-
-  if (req.file) removeFile(old.image)
 
   const { previous, next, changed } = diff(
     old,
@@ -215,7 +211,6 @@ export const deleteCourt = async (req, res) => {
     throw err
   }
 
-  removeFile(rows[0].image)
   await logAction(req.user.id, 'Court deleted', `Deleted court "${rows[0].name}" (ID ${req.params.id})`, {
     previous: { name: rows[0].name, hourly_rate: Number(rows[0].hourly_rate) },
   })
