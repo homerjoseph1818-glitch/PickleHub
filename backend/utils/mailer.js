@@ -1,26 +1,8 @@
-import nodemailer from 'nodemailer'
 import QRCode from 'qrcode'
 import pool from '../config/db.js'
 
-const gmailUser = process.env.GMAIL_USER?.trim()
-const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '')
-
-const transporter =
-  gmailUser && gmailPass
-    ? nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 465,
-        secure: true,
-        family: 4,
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 15000,
-        auth: {
-          user: gmailUser,
-          pass: gmailPass,
-        },
-      })
-    : null
+const brevoApiKey = process.env.BREVO_API_KEY?.trim()
+const mailFrom = (process.env.MAIL_FROM || process.env.GMAIL_USER || '').trim()
 
 const fmt12 = (t) => {
   if (!t) return ''
@@ -54,6 +36,39 @@ const getVenueLocation = async () => {
   }
 }
 
+const sendViaBrevo = async ({ to, subject, html, attachment = null }) => {
+  if (!brevoApiKey || !mailFrom || !to) {
+    return { ok: false, skipped: true }
+  }
+
+  const payload = {
+    sender: { name: 'PickleHub', email: mailFrom },
+    to: [{ email: to }],
+    subject,
+    htmlContent: html,
+  }
+
+  if (attachment) {
+    payload.attachment = [attachment]
+  }
+
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'api-key': brevoApiKey,
+    },
+    body: JSON.stringify(payload),
+  })
+
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`Brevo API ${res.status}: ${text}`)
+  }
+
+  return { ok: true, skipped: false }
+}
+
 export const sendBookingEmail = async ({
   to,
   customerName,
@@ -68,9 +83,10 @@ export const sendBookingEmail = async ({
   paymentMethod = '',
   adminNote = '',
 }) => {
-  if (!transporter || !to) {
-    console.warn('[Mailer] Skipped email: missing GMAIL_USER/GMAIL_APP_PASSWORD or recipient', {
-      hasTransporter: !!transporter,
+  if (!brevoApiKey || !mailFrom || !to) {
+    console.warn('[Mailer] Skipped booking email: missing BREVO_API_KEY, MAIL_FROM, or recipient', {
+      hasKey: !!brevoApiKey,
+      hasFrom: !!mailFrom,
       to,
       type,
       referenceNo,
@@ -134,7 +150,7 @@ export const sendBookingEmail = async ({
     if (!config) return false
 
     let qrBlock = ''
-    const attachments = []
+    let qrAttachment = null
 
     if (['approved', 'reschedule_approved'].includes(type) && referenceNo) {
       const baseUrl = (
@@ -152,26 +168,21 @@ export const sendBookingEmail = async ({
         color: { dark: '#052e16', light: '#ffffff' },
       })
 
-      attachments.push({
-        filename: `qr-${referenceNo}.png`,
-        content: qrBuffer,
-        cid: 'booking-pass-qr',
-      })
+      qrAttachment = {
+        name: `qr-${referenceNo}.png`,
+        content: qrBuffer.toString('base64'),
+      }
 
       qrBlock = `
         <div style="margin-top:14px;padding:14px;background:#052e16;border:1px solid #166534;border-radius:10px;text-align:center;">
           <p style="margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#86efac;font-weight:bold;">
-            Scan for Booking Details
+            Booking Pass Reference Link
           </p>
-          <img
-            src="cid:booking-pass-qr"
-            alt="QR Pass for ${referenceNo}"
-            width="148"
-            height="148"
-            style="display:inline-block;background:#ffffff;padding:8px;border-radius:10px;"
-          />
+          <p style="margin:0;font-size:12px;color:#bbf7d0;word-break:break-all;">
+            ${qrText}
+          </p>
           <p style="margin:8px 0 0;font-size:11px;color:#bbf7d0;">
-            Scanning opens your latest booking pass page.
+            QR file attached (${`qr-${referenceNo}.png`}) and link opens your booking pass.
           </p>
         </div>`
     }
@@ -253,13 +264,13 @@ export const sendBookingEmail = async ({
       </div>
     `
 
-    await transporter.sendMail({
-      from: `"PickleHub" <${gmailUser}>`,
+    await sendViaBrevo({
       to,
       subject: config.subject,
       html,
-      attachments,
+      attachment: qrAttachment,
     })
+
     console.log(`[Mailer] Booking email sent (${type}) to ${to} for ${referenceNo}`)
     return true
   } catch (err) {
@@ -269,7 +280,7 @@ export const sendBookingEmail = async ({
 }
 
 export const sendPasswordResetEmail = async ({ to, customerName, otp }) => {
-  if (!transporter || !to) {
+  if (!brevoApiKey || !mailFrom || !to) {
     console.log(`[DEV OTP] ${to} -> ${otp}`)
     return
   }
@@ -303,8 +314,7 @@ export const sendPasswordResetEmail = async ({ to, customerName, otp }) => {
       </div>
     `
 
-    await transporter.sendMail({
-      from: `"PickleHub" <${gmailUser}>`,
+    await sendViaBrevo({
       to,
       subject: `[PickleHub] Password Reset Code: ${otp}`,
       html,
